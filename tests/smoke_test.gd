@@ -39,6 +39,8 @@ func _ready() -> void:
 	await test_walkable()
 	print("== Feature mechanics")
 	await test_mechanics()
+	print("== Slime trail and mop filth")
+	await test_slime_trail()
 	print("== Bot cleans every size with every feature")
 	for size in ["small", "medium", "large"]:
 		await bot_clean(size, ALL_COMMON + ["animated_armor", "spilled_treasure", "reanimator"], 11)
@@ -561,3 +563,23 @@ func test_sewing_scores() -> void:
 	mg.finish()
 	check(mg.result_score < SewingScript.FAIL_SCORE, "sloppy sewing fails (%.2f)" % mg.result_score)
 	mg.queue_free()
+
+
+func test_slime_trail() -> void:
+	var d = await _make_dungeon("small", 4, ["slimes"])
+	var slime = _first(d, "monster.gd", func(m): return m.kind == "slime")
+	var blood = _first(d, "puddle.gd", func(p): return p.kind == "blood")
+	# Park the slime on a blood stain and make it "travel" far enough to drip.
+	slime.position = blood.position
+	slime.home = Rect2()
+	var before = d.puddles.size()
+	slime.trail_dist = 1000.0
+	slime.sleep = 0.0
+	slime.dir = Vector2.ZERO
+	slime.speed = 0.0
+	slime.tick(DT)
+	check(d.puddles.size() == before, "slimes don't drop slime on an existing puddle")
+	d.queue_free()
+	await get_tree().process_frame
+	# Filth rate: about 10.7 seconds of scrubbing puddles to fill the mop.
+	check(absf(DungeonScript.MOP_MAX / DungeonScript.FILTH_PER_SECOND - 10.7) < 0.1, "mop takes ~10.7s of scrubbing to fill")

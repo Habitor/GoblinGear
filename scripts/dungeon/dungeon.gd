@@ -37,7 +37,7 @@ const PUBLIC_WEIGHT := 3.0
 const PRIVATE_WEIGHT := 1.0
 const BRIBE_COST := 3
 const MOP_MAX := 100.0
-const FILTH_PER_SECOND := 28.0
+const FILTH_PER_SECOND := 28.0 / 3.0
 const SCRUB_DELAY := 0.15
 const MAX_FOOTPRINTS := 90
 const TRAIL_SPACING := 48.0
@@ -459,6 +459,14 @@ func _after_move(c: Node2D, from: Vector2, to: Vector2) -> void:
 			if fp != null:
 				fp.print_dir = (to - from).normalized()
 				fp.print_color = tr.color
+
+
+## True if a new puddle of `radius` at `p` would overlap an existing one.
+func overlaps_puddle(p: Vector2, radius: float) -> bool:
+	for pd in puddles:
+		if pd.is_puddle() and pd.remaining() > 0.0 and pd.position.distance_to(p) < pd.radius + radius:
+			return true
+	return false
 
 
 func puddle_at(p: Vector2):

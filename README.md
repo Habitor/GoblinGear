@@ -36,7 +36,7 @@ Each advanced-feature pick has a 30% chance to be rare while the cap allows. Mes
 
 **Basic features (always):** blood stains (puddles), footprints, corpses (dragging one leaves a blood trail), broken gear.
 
-**Puddles** are slippery, make you track footprints when you walk out of them, and dirty the mop. A full mop has to be rinsed at the Maintenance Room bucket.
+**Puddles** are slippery, make you track footprints when you walk out of them, and dirty the mop (about 11 seconds of scrubbing fills it). A full mop has to be rinsed at the Maintenance Room bucket. Slimes drip slime every ~110 px they travel, but never onto an existing puddle.
 
 **Common features:** Tripwires, Runes, Pit Trap, Torches, Sleep Darts, Slimes (three bonks), Mobs (bribe for 3 coin, taken from your pay).
 **Rare features:** Reanimator, Gluttony Demon, Animated Armor, Spilled Treasure.

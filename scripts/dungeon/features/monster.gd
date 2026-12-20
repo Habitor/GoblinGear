@@ -6,6 +6,9 @@ extends "res://scripts/dungeon/features/feature.gd"
 ##           only dazes it.
 ## All of them track footprints through puddles and set off traps.
 
+## Distance a slime travels between slime drops.
+const TRAIL_SPACING := 110.0
+
 var kind := "slime"
 var label := ""
 var hp := 3
@@ -110,9 +113,12 @@ func tick(delta: float) -> void:
 		dir = -dir.rotated(d.rng.randf_range(-0.7, 0.7))
 	if kind == "slime":
 		trail_dist += before.distance_to(position)
-		if trail_dist > 46.0:
+		if trail_dist > TRAIL_SPACING:
 			trail_dist = 0.0
-			d.spawn_puddle("slime", position, d.rng.randf_range(11, 15))
+			var r: float = d.rng.randf_range(11, 15)
+			# Never stack slime on an existing puddle.
+			if not d.overlaps_puddle(position, r):
+				d.spawn_puddle("slime", position, r)
 
 
 func _draw() -> void:
