@@ -1,9 +1,10 @@
 extends Node
 ## Global run state for one playthrough (autoloaded as "Game").
 ##
-## Time structure: each day is one full loop (Dungeon -> Workshop -> Market).
-## The goblin owes Overlord Grimbald DEBT_TOTAL coin and has until
-## DEADLINE_DAY to pay it off. Suspicion rises when customers catch
+## Time structure: the World Map is the hub. Cleaning a dungeon or working a
+## market uses up the day; visiting the Workshop is free; the player can
+## also wait a day. The goblin owes Overlord Grimbald DEBT_TOTAL coin and has
+## until DEADLINE_DAY to pay it off. Suspicion rises when customers catch
 ## sabotaged gear; at 100 the goblin is run out of town.
 
 signal coin_changed(value: int)
@@ -12,11 +13,21 @@ signal suspicion_changed(value: float)
 const ItemDB = preload("res://scripts/data/item_db.gd")
 
 const DEBT_TOTAL := 600
-const DEADLINE_DAY := 7
+const DEADLINE_DAY := 14
 const OVERLORD := "Overlord Grimbald the Moderately Terrible"
 const SUSPICION_LIMIT := 100.0
 const SUSPICION_DECAY := 10.0
 const SUSPICION_PER_CATCH := 30.0
+
+const WEEKDAYS := ["Moonday", "Gloomsday", "Wailsday", "Thudsday", "Frightday", "Shatterday", "Sunday"]
+
+## Overlords are cosmetic for now: they name the dungeon and its Mobs.
+const OVERLORDS := [
+	{"name": "Lich Lazerus the Undying", "mob": "Skeleton", "dungeons": ["The Cursed Boneyard", "Satan's Cemetery", "The Undead Ossuary"]},
+	{"name": "Braggus the Gremlin King", "mob": "Gremlin", "dungeons": ["The Grimy Warren", "Gremlin Gulch", "Braggus's Bargain Bunker"]},
+	{"name": "Grimbald the Moderately Terrible", "mob": "Kobold", "dungeons": ["The Lair of Grimbald", "The Moderately Scary Keep", "Grimbald's Gloomhold"]},
+]
+const MARKET_NAME := "Puddleby Market"
 
 const UPGRADES := {
 	"mop": {"name": "Industrial Mop", "cost": 60, "desc": "Scrub messes 60% faster."},
@@ -38,6 +49,9 @@ var fallen: Array = []
 var buyers_today: Array = []
 var news: Array = []
 var ledger := {}
+## One dungeon of each size on the World Map:
+## {id, name, overlord, mob, size, available_day, cleans}
+var dungeons: Array = []
 var rng := RandomNumberGenerator.new()
 var _uid := 0
 
@@ -65,6 +79,50 @@ func new_game(seed_value: int = -1) -> void:
 	stations = ["sew"]
 	_uid = 0
 	reset_ledger()
+	_make_dungeons()
+
+
+func _make_dungeons() -> void:
+	dungeons.clear()
+	var lords: Array = OVERLORDS.duplicate()
+	var sizes := ["small", "medium", "large"]
+	for i in sizes.size():
+		var lord: Dictionary = lords[rng.randi_range(0, lords.size() - 1)]
+		lords.erase(lord)
+		var names: Array = lord.dungeons
+		dungeons.append({
+			"id": i,
+			"name": names[rng.randi_range(0, names.size() - 1)],
+			"overlord": lord.name,
+			"mob": lord.mob,
+			"size": sizes[i],
+			"available_day": 1,
+			"cleans": 0,
+		})
+
+
+func weekday(d: int = -1) -> String:
+	if d < 0:
+		d = day
+	return WEEKDAYS[(d - 1) % WEEKDAYS.size()]
+
+
+func is_dungeon_open(dg: Dictionary) -> bool:
+	return day >= dg.available_day
+
+
+## Taking a cleaning job uses up today. For now a cleaned dungeon reopens the
+## day after (adventurers are quick to try again).
+func take_dungeon_job(dg: Dictionary) -> void:
+	pass_day()
+	dg.available_day = day + 1
+	dg.cleans += 1
+
+
+## End the current day: resolve how today's buyers fared, then move on.
+func pass_day() -> void:
+	resolve_adventures()
+	advance_day()
 
 
 func reset_ledger() -> void:
@@ -215,7 +273,7 @@ func is_victory() -> bool:
 
 
 func is_deadline_missed() -> bool:
-	return debt > 0 and day >= DEADLINE_DAY
+	return debt > 0 and day > DEADLINE_DAY
 
 
 func customers_per_day() -> int:
@@ -230,6 +288,11 @@ func _setup_input() -> void:
 	_bind("move_left", [KEY_A, KEY_LEFT])
 	_bind("move_right", [KEY_D, KEY_RIGHT])
 	_bind("scrub", [KEY_SPACE])
+	if not InputMap.has_action("mop"):
+		InputMap.add_action("mop")
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("mop", mb)
 	_bind("interact", [KEY_E])
 	_bind("rotate", [KEY_R])
 

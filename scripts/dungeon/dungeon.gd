@@ -1,383 +1,766 @@
 extends Node2D
-## Phase 1: Dungeon Cleaning.
+## Dungeon Cleaning phase.
 ##
-## A timed top-down level. Public rooms are what adventurers see, so mess left
-## there costs three times as much as mess left in private rooms.
-## Controls: WASD/arrows move, hold SPACE to scrub, E to interact
-## (pick up / drop bodies, bonk slimes, hold to reset traps).
+## The layout and its advanced features are rolled fresh on every clean
+## (see dungeon_generator.gd). Mess left in public rooms costs three times as
+## much as mess in private rooms.
+##
+## Controls: WASD move, click to swing the mop (bonk), hold the left mouse
+## button (or Space) to scrub, E to interact (hold E on cranks, runes,
+## launchers and the mop bucket).
 
 signal finished(result: Dictionary)
 
 const ItemDB = preload("res://scripts/data/item_db.gd")
 const UI = preload("res://scripts/ui/ui.gd")
+const Gen = preload("res://scripts/dungeon/dungeon_generator.gd")
 const GoblinScript = preload("res://scripts/dungeon/goblin.gd")
-const SlimeScript = preload("res://scripts/dungeon/slime.gd")
-const TaskScript = preload("res://scripts/dungeon/dungeon_task.gd")
+const PuddleScript = preload("res://scripts/dungeon/features/puddle.gd")
+const CorpseScript = preload("res://scripts/dungeon/features/corpse.gd")
+const GearScript = preload("res://scripts/dungeon/features/gear.gd")
+const SupplyScript = preload("res://scripts/dungeon/features/supply.gd")
+const BucketScript = preload("res://scripts/dungeon/features/mop_bucket.gd")
+const TripwireScript = preload("res://scripts/dungeon/features/tripwire.gd")
+const RuneScript = preload("res://scripts/dungeon/features/rune.gd")
+const PitScript = preload("res://scripts/dungeon/features/pit_trap.gd")
+const DartScript = preload("res://scripts/dungeon/features/dart_trap.gd")
+const TorchScript = preload("res://scripts/dungeon/features/torch.gd")
+const MonsterScript = preload("res://scripts/dungeon/features/monster.gd")
+const DisposalScript = preload("res://scripts/dungeon/features/disposal.gd")
+const ArmorScript = preload("res://scripts/dungeon/features/armor.gd")
+const TreasureScript = preload("res://scripts/dungeon/features/treasure.gd")
 
-const TIME_LIMIT := 90.0
 const PLAYER_RADIUS := 12.0
-const SPEED := 210.0
-const CARRY_SPEED := 130.0
-const REACH := 30.0
+const SPEED := 230.0
+const REACH := 36.0
 const PUBLIC_WEIGHT := 3.0
 const PRIVATE_WEIGHT := 1.0
-const BASE_PAY := 80
-const MAX_PUDDLES := 14
+const BRIBE_COST := 3
+const MOP_MAX := 100.0
+const FILTH_PER_SECOND := 28.0
+const SCRUB_DELAY := 0.15
+const MAX_FOOTPRINTS := 90
+const TRAIL_SPACING := 48.0
+const GOLD_BY_SIZE := {"small": 10, "medium": 16, "large": 22}
 
-const DUNGEON_NAME := "The Lair of Grimbald"
-
-## Rooms first, corridors after. Corridors overlap the rooms they join so the
-## goblin can walk between them. "spawn" marks rooms that get messes.
-var rooms := [
-	{"name": "Gate House", "rect": Rect2(40, 90, 280, 250), "public": true, "spawn": true},
-	{"name": "Treasure Room", "rect": Rect2(480, 80, 340, 280), "public": true, "spawn": true},
-	{"name": "Sacrificial Chamber", "rect": Rect2(480, 460, 340, 230), "public": true, "spawn": true},
-	{"name": "Supply Closet", "rect": Rect2(40, 480, 230, 210), "public": false, "spawn": true},
-	{"name": "Corpse Disposal", "rect": Rect2(980, 460, 260, 230), "public": false, "spawn": false},
-	{"name": "Ritual Circle", "rect": Rect2(980, 80, 260, 240), "public": false, "spawn": true},
-	{"name": "Hallway", "rect": Rect2(290, 180, 220, 80), "public": true, "spawn": true, "corridor": true},
-	{"name": "Service Stair", "rect": Rect2(130, 310, 80, 200), "public": false, "spawn": false, "corridor": true},
-	{"name": "Catacombs", "rect": Rect2(610, 330, 80, 160), "public": true, "spawn": false, "corridor": true},
-	{"name": "Maintenance Tunnel", "rect": Rect2(790, 545, 220, 70), "public": false, "spawn": false, "corridor": true},
-	{"name": "Back Passage", "rect": Rect2(790, 170, 220, 60), "public": false, "spawn": false, "corridor": true},
-	{"name": "Chute Shaft", "rect": Rect2(1080, 290, 60, 200), "public": false, "spawn": false, "corridor": true},
-]
-var chute_pos := Vector2(1110, 600)
-var chute_radius := 40.0
-
+var info := {}           # the World Map entry: name, overlord, size, mob
+var layout := {}
+var rooms: Array = []
+var corridors: Array = []
 var rng := RandomNumberGenerator.new()
+
+var features: Array = []
+var traps: Array = []
+var puddles: Array = []
+var monsters: Array = []
+var total_weight := 0.0
+
 var player: Node2D
-var tasks: Array = []
-var slimes: Array = []
-var carried_corpse: Node2D = null
-var collected: Array = []
-var time_left := TIME_LIMIT
+var vel := Vector2.ZERO
+var tool := {}            # {type, charges}
+var carry = null          # a corpse or armor piece being dragged
+var mop_filth := 0.0
+var stun := 0.0
+var stun_kind := ""
+var time_left := 120.0
+var time_limit := 120.0
 var running := false
 var ended := false
-var stun := 0.0
-var bonk_cooldown := 0.0
+var bribes := 0
+var collected: Array = []
 var recognitions: Array = []
-var _messages: Array = []  # [{text, ttl}]
+var hold_target = null
+var mop_held_time := 0.0
+var swing := 0.0
+var _tracks := {}         # instance id -> {timer, dist, color}
+var _drag_dist := 0.0
+var _filth_warned := 0.0
+var _messages: Array = []
+var _populated := false
 
+var _camera: Camera2D
+var _layer: CanvasLayer
 var _hud_time: Label
 var _hud_clean: Label
-var _hud_gear: Label
+var _hud_tool: Label
 var _hud_hint: Label
 var _hud_toast: Label
-var _layer: CanvasLayer
+var _filth_bar: ProgressBar
+var _minimap: Control
 var _overlay: Control
 
 
+## Call before adding to the tree. `forced_features` skips the random roll.
+func setup(p_info: Dictionary, seed_value: int = -1, forced_features: Array = []) -> void:
+	info = p_info
+	if seed_value >= 0:
+		rng.seed = seed_value
+	else:
+		rng.seed = Game.rng.randi()
+	layout = Gen.generate(info.size, rng, forced_features)
+	rooms = layout.rooms
+	corridors = layout.corridors
+	time_limit = layout.time
+	time_left = time_limit
+
+
 func _ready() -> void:
-	rng.seed = Game.rng.randi()
-	_build_level()
+	if layout.is_empty():
+		setup({"name": "Test Dungeon", "overlord": "Nobody", "size": "small", "mob": "Gremlin"})
+	_populate()
+	_camera = Camera2D.new()
+	_camera.limit_left = 0
+	_camera.limit_top = -60
+	_camera.limit_right = int(layout.world_size.x)
+	_camera.limit_bottom = int(layout.world_size.y)
+	_camera.position = player.position
+	add_child(_camera)
+	_camera.make_current()
 	_build_hud()
 	_show_intro()
 
 
-# --- Level generation ------------------------------------------------------
+# --- Population --------------------------------------------------------------
 
-func _build_level() -> void:
+func rooms_of_kind(kind: String) -> Array:
+	return rooms.filter(func(r): return r.kind == kind)
+
+
+func public_rooms() -> Array:
+	return rooms.filter(func(r): return r.public)
+
+
+func room_named(kind: String) -> Dictionary:
+	var list := rooms_of_kind(kind)
+	return list[0] if not list.is_empty() else {}
+
+
+func _populate() -> void:
+	var feats: Array = layout.features
+	var size_cfg: Dictionary = Gen.SIZES[info.size]
+	var per: int = size_cfg.per_feature
+	var pub := public_rooms()
+	var maint := room_named("maintenance")
+	var disposal_room := room_named("disposal")
+
 	player = GoblinScript.new()
-	player.position = rooms[3].rect.get_center()
-	var day_extra := mini(Game.day - 1, 4)
+	player.position = maint.rect.get_center() + Vector2(0, 40)
+	player.z_index = 5
 
-	var public_spawn := rooms.filter(func(r): return r.public and r.spawn)
-	var private_spawn := rooms.filter(func(r): return not r.public and r.spawn)
+	# Private room fixtures
+	var disp := _spawn(DisposalScript.new(), disposal_room.rect.get_center())
+	disp.kind = layout.disposal_type
+	disp.room_rect = disposal_room.rect
+	_spawn(BucketScript.new(), maint.rect.get_center() + Vector2(-70, -30))
+	var maint_slots := [Vector2(70, -30), Vector2(0, -60)]
+	if feats.has("torches"):
+		_spawn_supply("torch", maint.rect.get_center() + maint_slots.pop_front())
+	if feats.has("spilled_treasure"):
+		_spawn_supply("sack", maint.rect.get_center() + maint_slots.pop_front())
+	var trap_room := room_named("trap")
+	if not trap_room.is_empty():
+		var x := -70.0
+		for pair in [["tripwires", "wire"], ["runes", "chalk"], ["sleep_darts", "darts"]]:
+			if feats.has(pair[0]):
+				_spawn_supply(pair[1], trap_room.rect.get_center() + Vector2(x, 0))
+				x += 70.0
 
-	for i in 7 + day_extra:
-		_spawn_task("blood", _random_point(public_spawn[i % public_spawn.size()]))
-	for i in 2 + day_extra / 2:
-		_spawn_task("blood", _random_point(private_spawn[i % private_spawn.size()]))
-	_spawn_task("trap", _random_point(rooms[0]))
-	_spawn_task("trap", _random_point(rooms[1]))
-	if day_extra >= 2:
-		_spawn_task("trap", _random_point(rooms[2]))
-
-	# Some anonymous unfortunates, each with one piece of broken gear.
-	var nobody := ["Some Guy", "A Bard", "Gary"]
-	for i in 2:
-		var c := _spawn_task("corpse", _random_point(public_spawn[(i + 1) % public_spawn.size()]))
-		c.who = nobody[rng.randi_range(0, nobody.size() - 1)]
+	# Basic features: blood, footprints, corpses, gear (public rooms only)
+	for r in pub:
+		for i in rng.randi_range(1, 2):
+			spawn_puddle("blood", _free_point(r, 40, 30), rng.randf_range(16, 28))
+	for i in rng.randi_range(1, 2):
+		var r: Dictionary = pub[rng.randi_range(0, pub.size() - 1)]
+		var p := _free_point(r, 50, 0)
+		var dir := Vector2.from_angle(rng.randf() * TAU)
+		for k in 5:
+			var fp := spawn_puddle("footprint", p + dir * k * 22 + dir.orthogonal() * (5 if k % 2 == 0 else -5), 7)
+			if fp != null:
+				fp.print_dir = dir
+				fp.print_color = Color(0.4, 0.12, 0.1)
+	var nobody := ["Some Guy", "A Bard", "Gary", "Doug the Brave", "An Intern"]
+	for i in maxi(1, pub.size() / 3):
+		var c := _spawn_corpse(_free_point(pub[rng.randi_range(0, pub.size() - 1)], 50, 50), nobody[rng.randi_range(0, nobody.size() - 1)], false)
 		c.items = [Game.make_item(ItemDB.random_loot_id(rng))]
-
-	# Adventurers the goblin sold gear to who did not come back.
 	for f in Game.fallen:
-		var c := _spawn_task("corpse", _random_point(public_spawn[rng.randi_range(0, public_spawn.size() - 1)]))
-		c.who = f.name
+		var c := _spawn_corpse(_free_point(pub[rng.randi_range(0, pub.size() - 1)], 50, 50), f.name, false)
 		var loot: Array = []
 		for it in f.items:
-			var again := Game.make_item(it.id, f.name)
-			loot.append(again)
-		# Rich adventurers carry extra goodies.
+			loot.append(Game.make_item(it.id, f.name))
 		for k in int(round(f.wealth)):
 			loot.append(Game.make_item(ItemDB.random_loot_id(rng), f.name))
 		c.items = loot
 		recognitions.append("%s the %s is in here somewhere. Still wearing your handiwork." % [f.name, f.title])
 	Game.fallen.clear()
-
-	# Loose gear
-	for i in 4:
-		var room = rooms[rng.randi_range(0, 5)]
-		var g := _spawn_task("gear", _random_point(room))
+	for i in ceili(pub.size() / 2.0):
+		var g := _spawn(GearScript.new(), _free_point(pub[rng.randi_range(0, pub.size() - 1)], 40, 40))
 		g.item = Game.make_item(ItemDB.random_loot_id(rng))
 
-	# Slimes
-	for i in 2 + day_extra / 2:
-		var s := SlimeScript.new()
-		s.position = _random_point(public_spawn[(i + 1) % public_spawn.size()])
-		s.dir = Vector2.from_angle(rng.randf() * TAU)
-		add_child(s)
-		slimes.append(s)
+	# Advanced features
+	var spread := pub.duplicate()
+	_shuffle(spread)
+	var next_room := func(k: int) -> Dictionary: return spread[k % spread.size()]
+	if feats.has("tripwires"):
+		for k in per:
+			var r: Dictionary = next_room.call(k)
+			var t := _spawn(TripwireScript.new(), _free_point(r, 90, 60))
+			t.feature_id = "tripwires"
+			var half := rng.randf_range(55, 75)
+			var horizontal := rng.randf() < 0.5
+			t.a = Vector2(-half, 0) if horizontal else Vector2(0, -half * 0.8)
+			t.b = -t.a
+	if feats.has("runes"):
+		for k in per:
+			var ru := _spawn(RuneScript.new(), _free_point(next_room.call(k + 1), 60, 60))
+			ru.feature_id = "runes"
+	if feats.has("pit_trap"):
+		for k in maxi(1, per - 1):
+			var pt := _spawn(PitScript.new(), _free_point(next_room.call(k + 2), 85, 90))
+			pt.feature_id = "pit_trap"
+	if feats.has("torches"):
+		for k in per + 2:
+			var r: Dictionary = next_room.call(k)
+			var tp := Vector2(rng.randf_range(r.rect.position.x + 40, r.rect.end.x - 40), r.rect.position.y + 22)
+			var to := _spawn(TorchScript.new(), tp)
+			to.feature_id = "torches"
+	if feats.has("sleep_darts"):
+		for k in per:
+			var r: Dictionary = next_room.call(k + 3)
+			var plate := _free_point(r, 70, 60)
+			plate.y = maxf(plate.y, r.rect.position.y + 110)
+			var dt := _spawn(DartScript.new(), plate)
+			dt.feature_id = "sleep_darts"
+			dt.launcher = Vector2(0, r.rect.position.y + 16 - plate.y)
+	if feats.has("slimes"):
+		for k in per:
+			var r: Dictionary = next_room.call(k)
+			var m := _spawn(MonsterScript.new(), _free_point(r, 50, 30))
+			m.setup("slime", r.rect)
+	if feats.has("mobs"):
+		for k in per + 1:
+			var r: Dictionary = next_room.call(k + 1)
+			var m := _spawn(MonsterScript.new(), _free_point(r, 50, 30))
+			m.setup("mob", r.rect, info.get("mob", "Gremlin"))
+		for k in rng.randi_range(1, 2):
+			_spawn_corpse(_free_point(next_room.call(k + 2), 50, 50), "a dead %s" % info.get("mob", "Gremlin").to_lower(), true)
+	if feats.has("animated_armor"):
+		var used: Array = []
+		for s in (2 if info.size == "large" else 1):
+			var stand_room: Dictionary = spread[(s * 2) % spread.size()]
+			var stand := _spawn(ArmorScript.new(), _free_point(stand_room, 60, 60))
+			stand.feature_id = "animated_armor"
+			stand.suit = s
+			var pieces: Array = ArmorScript.PIECES.duplicate()
+			_shuffle(pieces)
+			pieces = pieces.slice(0, 3)
+			stand.needed = pieces
+			var others: Array = rooms.filter(func(r): return r.id != stand_room.id and not used.has(r.id))
+			_shuffle(others)
+			for i in pieces.size():
+				var pr: Dictionary = others[i % others.size()]
+				used.append(pr.id)
+				var piece := _spawn(ArmorScript.new(), _free_point(pr, 50, 40))
+				piece.feature_id = "animated_armor"
+				piece.is_stand = false
+				piece.piece = pieces[i]
+				piece.stand = stand
+	if feats.has("spilled_treasure"):
+		var tr_room: Dictionary = rooms.filter(func(r): return r.name == "Treasure Room")[0]
+		var chest := _spawn(TreasureScript.new(), _free_point(tr_room, 60, 60))
+		chest.feature_id = "spilled_treasure"
+		var n: int = GOLD_BY_SIZE[info.size]
+		chest.total = n
+		for i in n:
+			var gold := _spawn(TreasureScript.new(), _free_point(pub[i % pub.size()], 40, 20))
+			gold.feature_id = "spilled_treasure"
+			gold.is_chest = false
+			gold.chest = chest
 
 	add_child(player)
+	_populated = true
+	for f in features:
+		_register(f)
+	_tracks[player.get_instance_id()] = {"timer": 0.0, "dist": 0.0, "color": Color.WHITE}
 
 
-func _spawn_task(kind: String, pos: Vector2) -> Node2D:
-	var t := TaskScript.new()
-	t.setup(kind, rng)
-	t.position = pos
-	add_child(t)
-	tasks.append(t)
-	return t
+func _shuffle(arr: Array) -> void:
+	for i in range(arr.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
 
 
-func _random_point(room: Dictionary) -> Vector2:
-	var r: Rect2 = room.rect.grow(-40)
-	return Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
+func _spawn(node: Node2D, pos: Vector2) -> Node2D:
+	node.d = self
+	node.position = pos
+	node.z_index = 1  # above puddles (z 0), below monsters and the goblin
+	add_child(node)
+	features.append(node)
+	if node.get_script() in [TripwireScript, RuneScript, PitScript, DartScript]:
+		node.tag = "trap"
+		traps.append(node)
+	if node.get_script() == MonsterScript:
+		monsters.append(node)
+		node.z_index = 3
+	if _populated:
+		_register(node)
+	return node
 
 
-# --- Geometry --------------------------------------------------------------
+func _register(node: Node2D) -> void:
+	if node.has_meta("base_w"):
+		return
+	if node.counts():
+		node.set_meta("base_w", _room_weight(node.anchor()) * node.mess_weight())
+		total_weight += node.get_meta("base_w")
+
+
+func _spawn_supply(kind: String, pos: Vector2) -> void:
+	var s := _spawn(SupplyScript.new(), pos)
+	s.tool = kind
+
+
+func _spawn_corpse(pos: Vector2, who: String, is_mob: bool) -> Node2D:
+	var c := _spawn(CorpseScript.new(), pos)
+	c.feature_id = "corpse"
+	c.who = who
+	c.is_mob = is_mob
+	c.z_index = 2
+	return c
+
+
+func spawn_puddle(kind: String, pos: Vector2, radius: float) -> Node2D:
+	if kind == "footprint":
+		var count := puddles.filter(func(p): return p.kind == "footprint").size()
+		if count >= MAX_FOOTPRINTS:
+			return null
+	var p := PuddleScript.new()
+	p.setup(kind, radius, rng)
+	p.d = self
+	p.position = pos
+	p.z_index = 0
+	add_child(p)
+	features.append(p)
+	puddles.append(p)
+	if _populated:
+		_register(p)
+	return p
+
+
+func spawn_undead(pos: Vector2, who: String) -> void:
+	var m := _spawn(MonsterScript.new(), pos)
+	m.setup("undead", Rect2(), who)
+	toast("%s lurches back out of the Reanimator!" % who)
+
+
+## A random spot inside a room, kept away from walls and other fixtures.
+func _free_point(room: Dictionary, margin: float, spacing: float) -> Vector2:
+	var r: Rect2 = room.rect.grow(-margin)
+	if r.size.x <= 0 or r.size.y <= 0:
+		r = Rect2(room.rect.get_center(), Vector2.ONE)
+	var best := r.get_center()
+	for attempt in 30:
+		var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
+		var ok := true
+		for f in features:
+			if f.get_script() == PuddleScript:
+				continue
+			if f.position.distance_to(p) < spacing or f.anchor().distance_to(p) < spacing:
+				ok = false
+				break
+		if ok and player != null and player.position.distance_to(p) < 40:
+			ok = false
+		if ok:
+			return p
+		best = p
+	return best
+
+
+# --- Geometry ----------------------------------------------------------------
 
 func is_walkable(p: Vector2, radius: float = PLAYER_RADIUS) -> bool:
 	for r in rooms:
 		if r.rect.grow(-radius).has_point(p):
+			return true
+	for c in corridors:
+		if c.rect.grow(-radius).has_point(p):
 			return true
 	return false
 
 
 func room_at(p: Vector2) -> Dictionary:
 	for r in rooms:
-		if not r.get("corridor", false) and r.rect.has_point(p):
-			return r
-	for r in rooms:
 		if r.rect.has_point(p):
 			return r
+	for c in corridors:
+		if c.rect.has_point(p):
+			return c
 	return rooms[0]
 
 
-func _move(node: Node2D, motion: Vector2, radius: float) -> bool:
-	var target := node.position + motion
-	if is_walkable(target, radius):
-		node.position = target
-		return true
-	var x_only := node.position + Vector2(motion.x, 0)
-	if is_walkable(x_only, radius):
-		node.position = x_only
+func _room_weight(p: Vector2) -> float:
+	return PUBLIC_WEIGHT if room_at(p).public else PRIVATE_WEIGHT
+
+
+## Move the goblin or a monster, sliding along walls. Returns false if the
+## full move was blocked.
+func move_creature(c: Node2D, motion: Vector2, radius: float) -> bool:
+	var from := c.position
+	var is_monster := c != player
+	var ok := true
+	var target := from + motion
+	if not _can_stand(c, target, radius, is_monster):
+		ok = false
+		target = from + Vector2(motion.x, 0)
+		if not _can_stand(c, target, radius, is_monster):
+			target = from + Vector2(0, motion.y)
+			if not _can_stand(c, target, radius, is_monster):
+				target = from
+	c.position = target
+	if target != from:
+		_after_move(c, from, target)
+	return ok
+
+
+func _can_stand(c: Node2D, p: Vector2, radius: float, is_monster: bool) -> bool:
+	if not is_walkable(p, radius):
 		return false
-	var y_only := node.position + Vector2(0, motion.y)
-	if is_walkable(y_only, radius):
-		node.position = y_only
-	return false
+	if is_monster:
+		var home: Rect2 = c.home
+		if home.size != Vector2.ZERO and not home.grow(-radius).has_point(p):
+			return false
+		for t in traps:
+			if t.blocks_monster(p):
+				return false
+	return true
 
 
-# --- Main loop -------------------------------------------------------------
+func _after_move(c: Node2D, from: Vector2, to: Vector2) -> void:
+	for t in traps.duplicate():
+		t.on_creature_moved(c, from, to)
+	# Footprints: anything that walks through a puddle tracks it around.
+	if c != player and c.kind == "slime":
+		return
+	var id := c.get_instance_id()
+	if not _tracks.has(id):
+		_tracks[id] = {"timer": 0.0, "dist": 0.0, "color": Color.WHITE}
+	var tr: Dictionary = _tracks[id]
+	var pd = puddle_at(to)
+	if pd != null:
+		tr.timer = 2.0
+		tr.color = Color(0.45, 0.08, 0.1) if pd.kind == "blood" else Color(0.25, 0.6, 0.3)
+		tr.dist = 0.0
+	elif tr.timer > 0.0:
+		tr.dist += from.distance_to(to)
+		if tr.dist >= 24.0:
+			tr.dist = 0.0
+			var fp = spawn_puddle("footprint", to, 7)
+			if fp != null:
+				fp.print_dir = (to - from).normalized()
+				fp.print_color = tr.color
+
+
+func puddle_at(p: Vector2):
+	for pd in puddles:
+		if pd.is_puddle() and pd.covers(p):
+			return pd
+	return null
+
+
+# --- Main loop ---------------------------------------------------------------
 
 func _process(delta: float) -> void:
 	queue_redraw()
 	_tick_messages(delta)
+	if _camera != null:
+		_camera.position = player.position
+	if _minimap != null:
+		_minimap.queue_redraw()
 	if not running:
 		if not ended and _overlay != null and Input.is_action_just_pressed("scrub"):
 			_start()
 		return
 	var input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	step(delta, input, Input.is_action_pressed("scrub"), Input.is_action_just_pressed("interact"), Input.is_action_pressed("interact"))
+	var mop_down := Input.is_action_pressed("mop") or Input.is_action_pressed("scrub")
+	step(delta, input, mop_down, Input.is_action_just_pressed("mop"), Input.is_action_just_pressed("interact"), Input.is_action_pressed("interact"))
 
 
-## One simulation step. Separated from input so tests can drive it.
-func step(delta: float, input: Vector2, scrub_held: bool, interact_pressed: bool, interact_held: bool) -> void:
+## One simulation step, separated from input so tests can drive it.
+func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, interact_pressed: bool, interact_held: bool) -> void:
 	time_left -= delta
-	bonk_cooldown = maxf(0.0, bonk_cooldown - delta)
 	stun = maxf(0.0, stun - delta)
-	player.stunned = stun
+	swing = maxf(0.0, swing - delta)
+	_filth_warned = maxf(0.0, _filth_warned - delta)
+	for id in _tracks:
+		_tracks[id].timer = maxf(0.0, _tracks[id].timer - delta)
 
-	# Movement
-	if stun <= 0.0 and input.length() > 0.0:
-		var speed := CARRY_SPEED if carried_corpse else SPEED
-		if scrub_held:
-			speed *= 0.35
-		_move(player, input.normalized() * speed * delta, PLAYER_RADIUS)
-		player.facing = input
-	player.carrying = carried_corpse != null
-	player.scrubbing = false
-
-	# Gear is picked up just by walking over it
-	for t in tasks:
-		if t.kind == "gear" and not t.done and player.position.distance_to(t.position) < t.radius + PLAYER_RADIUS:
-			t.done = true
-			collected.append(t.item)
-			toast("Found: %s" % t.item.name)
-
+	var scrubbing := false
 	if stun <= 0.0:
-		if scrub_held and carried_corpse == null:
-			_scrub(delta)
+		_move_player(delta, input, mop_down)
+		if swing_pressed:
+			_swing()
+		mop_held_time = mop_held_time + delta if mop_down else 0.0
+		if mop_down and (mop_held_time >= SCRUB_DELAY or not Input.is_action_pressed("mop")) and carry == null:
+			scrubbing = _scrub(delta)
 		if interact_pressed:
 			_interact()
-		if interact_held:
-			_reset_traps(delta)
+		hold_target = null
+		if interact_held and not interact_pressed:
+			_hold(delta)
+	else:
+		vel = Vector2.ZERO
+		hold_target = null
 
-	_update_slimes(delta)
-	_update_hint()
+	for f in features.duplicate():
+		if is_instance_valid(f):
+			f.tick(delta)
+
+	player.scrubbing = scrubbing
+	player.stunned = stun
+	player.stun_kind = stun_kind
+	player.carry_kind = "" if carry == null else ("corpse" if carry_is_corpse() else "armor")
+	player.tool_color = SupplyScript.TOOLS[tool.type].color if tool.has("type") else Color(0, 0, 0, 0)
+	player.swing = swing
 	_update_hud()
-
-	if time_left <= 0.0 or _all_done():
+	if time_left <= 0.0 or is_spotless():
 		finish()
 
 
-func _scrub(delta: float) -> void:
+func _move_player(delta: float, input: Vector2, mop_down: bool) -> void:
+	var speed := SPEED
+	if carry != null:
+		speed *= 0.6
+	if tool.get("type", "") == "sack":
+		speed *= lerpf(1.0, 0.3, float(tool.charges) / TreasureScript.SACK_CAPACITY)
+	if mop_down and carry == null:
+		speed *= 0.45
+	var slippery := puddle_at(player.position) != null
+	var accel := 2.5 if slippery else 16.0
+	vel = vel.lerp(input.normalized() * speed, clampf(accel * delta, 0.0, 1.0))
+	if input.length() > 0.0:
+		player.facing = input
+	if vel.length() > 1.0:
+		var before := player.position
+		move_creature(player, vel * delta, PLAYER_RADIUS)
+		if carry != null and carry_is_corpse():
+			_drag_dist += before.distance_to(player.position)
+			if _drag_dist >= TRAIL_SPACING:
+				_drag_dist = 0.0
+				spawn_puddle("blood", player.position - player.facing.normalized() * 20.0, rng.randf_range(9, 13))
+
+
+func _mop_point() -> Vector2:
+	return player.position + player.facing.normalized() * 16.0
+
+
+func _scrub(delta: float) -> bool:
 	var rate := 1.6 if Game.upgrades.get("mop", false) else 1.0
-	for t in tasks:
-		if t.done or not (t.kind == "blood" or t.kind == "puddle"):
+	var did := false
+	var mp := _mop_point()
+	for pd in puddles.duplicate():
+		if pd.position.distance_to(mp) > pd.radius + 22.0:
 			continue
-		if player.position.distance_to(t.position) < t.radius + REACH * 0.6:
-			player.scrubbing = true
-			t.progress += delta * rate / t.work
-			if t.progress >= 1.0:
-				t.done = true
+		if pd.is_puddle() and mop_filth >= MOP_MAX:
+			if _filth_warned <= 0.0:
+				toast("Your mop is filthy! Rinse it in the Maintenance Room.")
+				_filth_warned = 3.0
+			continue
+		did = true
+		pd.progress += delta * rate / pd.work
+		if pd.is_puddle():
+			mop_filth = minf(MOP_MAX, mop_filth + FILTH_PER_SECOND * delta)
+		if pd.remaining() <= 0.0:
+			remove_feature(pd)
+	return did
 
 
-func _reset_traps(delta: float) -> void:
-	for t in tasks:
-		if t.kind == "trap" and not t.done and player.position.distance_to(t.position) < t.radius + REACH:
-			t.progress += delta / t.work
-			if t.progress >= 1.0:
-				t.done = true
-				toast("Trap reset. Snap snap!")
+func _swing() -> void:
+	swing = 0.2
+	var best = null
+	var best_d := 50.0
+	for m in monsters:
+		var dist: float = m.position.distance_to(_mop_point())
+		if dist < best_d:
+			best_d = dist
+			best = m
+	if best != null:
+		best.bonk()
+
+
+func _near_features() -> Array:
+	var near := features.filter(func(f): return is_instance_valid(f) and f.in_reach(player.position))
+	near.sort_custom(func(a, b): return a.anchor().distance_to(player.position) < b.anchor().distance_to(player.position))
+	return near
 
 
 func _interact() -> void:
-	# Bonk the nearest slime first, it is the most urgent thing.
-	var s := _nearest_slime(REACH + 24.0)
-	if s != null and bonk_cooldown <= 0.0:
-		bonk_cooldown = 0.35
-		s.hp -= 1
-		s.hit_flash = 0.15
-		s.dir = (s.position - player.position).normalized()
-		_move(s, s.dir * 30.0, s.radius)
-		if s.hp <= 0:
-			slimes.erase(s)
-			var splat := _spawn_task("puddle", s.position)
-			splat.radius = 20
-			s.queue_free()
-			toast("Splat! (Now mop that up.)")
-		return
-	if carried_corpse != null:
-		if player.position.distance_to(chute_pos) < chute_radius + REACH:
-			carried_corpse.done = true
-			carried_corpse.carried = false
-			carried_corpse = null
-			toast("Down the chute it goes. Goodbye, friend.")
-		else:
-			carried_corpse.carried = false
-			carried_corpse.position = player.position + Vector2(0, 16)
-			carried_corpse = null
-		return
-	for t in tasks:
-		if t.kind == "corpse" and not t.done and not t.carried and player.position.distance_to(t.position) < t.radius + REACH:
-			t.carried = true
-			carried_corpse = t
-			for it in t.items:
-				collected.append(it)
-			if t.items.size() > 0:
-				toast("Looted %d item(s) off %s." % [t.items.size(), t.who])
-			t.items = []
+	for f in _near_features():
+		if f.can_interact():
+			f.interact()
+			return
+	if carry != null:
+		_drop_carry()
+
+
+func _hold(delta: float) -> void:
+	for f in _near_features():
+		if f.can_hold():
+			hold_target = f
+			f.hold(delta)
 			return
 
 
-func _nearest_slime(max_dist: float) -> Node2D:
-	var best: Node2D = null
-	var best_d := max_dist
-	for s in slimes:
-		var d := player.position.distance_to(s.position)
-		if d < best_d:
-			best_d = d
-			best = s
-	return best
+func is_holding_on(f) -> bool:
+	return hold_target == f
 
 
-func _update_slimes(delta: float) -> void:
-	var puddles := tasks.filter(func(t): return t.kind == "puddle" and not t.done).size()
-	for s in slimes:
-		s.turn_timer -= delta
-		if s.turn_timer <= 0.0:
-			s.turn_timer = rng.randf_range(1.0, 2.5)
-			# Slimes are drawn to the goblin, a bit.
-			var to_player: Vector2 = (player.position - s.position).normalized()
-			s.dir = (Vector2.from_angle(rng.randf() * TAU) + to_player * 0.6).normalized()
-		if not _move(s, s.dir * s.SPEED * delta, s.radius):
-			s.dir = -s.dir.rotated(rng.randf_range(-0.6, 0.6))
-		s.drip_timer -= delta
-		if s.drip_timer <= 0.0:
-			s.drip_timer = rng.randf_range(3.5, 5.5)
-			if puddles < MAX_PUDDLES:
-				_spawn_task("puddle", s.position)
-				puddles += 1
-		if stun <= 0.0 and s.position.distance_to(player.position) < s.radius + PLAYER_RADIUS:
-			stun = 0.7
-			var push: Vector2 = (player.position - s.position).normalized() * 40.0
-			_move(player, push, PLAYER_RADIUS)
-			if carried_corpse != null:
-				carried_corpse.carried = false
-				carried_corpse.position = player.position
-				carried_corpse = null
-				toast("A slime knocked the body off your back!")
-			else:
-				toast("Bonked by a slime!")
+# --- Actions features call ---------------------------------------------------
+
+func toast(text: String) -> void:
+	_messages.append({"text": text, "ttl": 2.8})
 
 
-func _all_done() -> bool:
-	if slimes.size() > 0:
-		return false
-	for t in tasks:
-		if t.kind != "gear" and not t.done:
-			return false
-	return true
+func carry_is_corpse() -> bool:
+	return carry != null and carry.get_script() == CorpseScript
 
 
-# --- Scoring ---------------------------------------------------------------
+func take_tool(kind: String) -> void:
+	var t: Dictionary = SupplyScript.TOOLS[kind]
+	tool = {"type": kind, "charges": t.charges}
+	var uses := "" if t.charges <= 0 else " (%d uses)" % t.charges
+	toast("Took the %s%s." % [t.name, uses])
 
-func _weight_at(p: Vector2) -> float:
-	return PUBLIC_WEIGHT if room_at(p).public else PRIVATE_WEIGHT
+
+func use_tool_charge() -> void:
+	if tool.get("charges", -1) > 0:
+		tool.charges -= 1
+		if tool.charges <= 0:
+			toast("Used up the %s." % SupplyScript.TOOLS[tool.type].name)
+			tool = {}
 
 
-func cleanliness() -> Dictionary:
-	var total := 0.0
+func pick_up_corpse(c: Node2D) -> void:
+	c.carried = true
+	carry = c
+	_drag_dist = 0.0
+	if c.items.size() > 0:
+		for it in c.items:
+			collected.append(it)
+		toast("Looted %d piece(s) of gear off %s." % [c.items.size(), c.who])
+		c.items = []
+
+
+func _drop_carry() -> void:
+	if carry == null:
+		return
+	carry.carried = false
+	carry.position = player.position + Vector2(0, 18)
+	carry = null
+
+
+func dispose_carried() -> void:
+	var c = carry
+	carry = null
+	if carry_is_corpse_node(c):
+		c.disposed = true
+	remove_feature(c)
+
+
+func carry_is_corpse_node(n) -> bool:
+	return n != null and n.get_script() == CorpseScript
+
+
+func collect_gear(item: Dictionary) -> void:
+	collected.append(item)
+	toast("Found: %s" % item.name)
+	features.erase(_find_gear(item))
+
+
+func _find_gear(item: Dictionary):
+	for f in features:
+		if f.get_script() == GearScript and f.item == item:
+			return f
+	return null
+
+
+func bribe(mob: Node2D) -> void:
+	bribes += BRIBE_COST
+	mob.bribed = true
+	var barracks := room_named("barracks")
+	if not barracks.is_empty():
+		mob.home = barracks.rect
+		mob.position = _free_point(barracks, 40, 20)
+	toast("You slip the %s %d coin. It shuffles off to the Barracks." % [mob.label, BRIBE_COST])
+
+
+## The goblin or a monster set off a trap.
+func hit_creature(c: Node2D, kind: String, duration: float, origin = null) -> void:
+	if c != player:
+		c.sleep = maxf(c.sleep, duration)
+		return
+	stun = duration
+	stun_kind = kind
+	vel = Vector2.ZERO
+	if carry != null:
+		_drop_carry()
+	match kind:
+		"spikes":
+			toast("YOWCH! Spikes!")
+		"explosion":
+			toast("KABOOM! You stepped on a rune.")
+			if origin != null:
+				var push: Vector2 = (player.position - origin).normalized() * 50.0
+				move_creature(player, push, PLAYER_RADIUS)
+		"pit":
+			toast("Aaaaa! You fell in the pit. It takes a while to climb out.")
+			if origin != null:
+				player.position = origin + Vector2(0, 20)
+		"dart":
+			toast("A sleep dart! Zzzz...")
+
+
+func remove_feature(f: Node2D) -> void:
+	features.erase(f)
+	puddles.erase(f)
+	traps.erase(f)
+	monsters.erase(f)
+	if hold_target == f:
+		hold_target = null
+	f.queue_free()
+
+
+# --- Scoring -------------------------------------------------------------------
+
+func mess_left() -> float:
 	var left := 0.0
-	var public_left := 0
-	var private_left := 0
-	for t in tasks:
-		if t.kind == "gear":
-			continue
-		var pos: Vector2 = player.position if t.carried else t.position
-		var w := _weight_at(pos)
-		var rem: float = 0.0 if t.done else (t.remaining() if t.kind in ["blood", "puddle"] else 1.0)
-		total += w
-		left += w * rem
-		if rem > 0.0:
-			if room_at(pos).public:
-				public_left += 1
+	for f in features:
+		if is_instance_valid(f) and f.counts():
+			left += _room_weight(f.anchor()) * f.mess_weight() * f.remaining()
+	return left
+
+
+func cleanliness() -> float:
+	if total_weight <= 0.0:
+		return 1.0
+	return clampf(1.0 - mess_left() / total_weight, 0.0, 1.0)
+
+
+func is_spotless() -> bool:
+	return mess_left() <= 0.001
+
+
+## Per-room count of things still left to do, for the results screen.
+func leftovers() -> Dictionary:
+	var pub := 0
+	var priv := 0
+	for f in features:
+		if is_instance_valid(f) and f.counts() and f.remaining() > 0.0:
+			if room_at(f.anchor()).public:
+				pub += 1
 			else:
-				private_left += 1
-	for s in slimes:
-		var w := _weight_at(s.position) * 2.0
-		total += w
-		left += w
-		if room_at(s.position).public:
-			public_left += 1
-		else:
-			private_left += 1
-	var score := 1.0 if total <= 0.0 else clampf(1.0 - left / total, 0.0, 1.0)
-	return {"score": score, "public_left": public_left, "private_left": private_left}
+				priv += 1
+	return {"public": pub, "private": priv}
 
 
 static func grade_for(score: float) -> String:
@@ -397,66 +780,68 @@ func finish() -> void:
 		return
 	ended = true
 	running = false
-	var c := cleanliness()
-	var perfect: bool = c.score >= 0.999
-	var pay := int(round(BASE_PAY * c.score))
+	var score := cleanliness()
+	var base: int = layout.pay
+	var pay := int(round(base * score))
 	var bonus := 0
-	if perfect:
-		bonus = 20 + int(maxf(0.0, time_left) * 0.5)
+	if score >= 0.999:
+		bonus = int(base * 0.2) + int(maxf(0.0, time_left) * 0.25)
+	var net := maxi(0, pay + bonus - bribes)
 	for it in collected:
 		Game.add_item(it)
-	Game.add_coin(pay + bonus, "cleaning")
+	Game.add_coin(net, "cleaning")
+	var lo := leftovers()
 	var result := {
-		"score": c.score,
-		"grade": grade_for(c.score),
+		"score": score,
+		"grade": grade_for(score),
 		"pay": pay,
 		"bonus": bonus,
-		"public_left": c.public_left,
-		"private_left": c.private_left,
+		"bribes": bribes,
+		"net": net,
+		"public_left": lo.public,
+		"private_left": lo.private,
 		"collected": collected.duplicate(),
 		"time_left": maxf(0.0, time_left),
 	}
 	_show_results(result)
 
 
-# --- Drawing ---------------------------------------------------------------
+# --- Drawing -------------------------------------------------------------------
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	draw_rect(Rect2(0, 0, 1280, 720), Color(0.06, 0.05, 0.08))
-	# Corridors under rooms
+	var world: Vector2 = layout.world_size
+	draw_rect(Rect2(Vector2(-400, -400), world + Vector2(800, 800)), Color(0.06, 0.05, 0.08))
+	for c in corridors:
+		draw_rect(c.rect, _floor_color(c.public))
 	for r in rooms:
-		if r.get("corridor", false):
-			draw_rect(r.rect, _floor_color(r))
+		draw_rect(r.rect.grow(6), Color(0.2, 0.18, 0.22))
+	for c in corridors:
+		draw_rect(c.rect.grow(-2), _floor_color(c.public))
 	for r in rooms:
-		if not r.get("corridor", false):
-			draw_rect(r.rect.grow(6), Color(0.2, 0.18, 0.22))
-			draw_rect(r.rect, _floor_color(r))
-			_draw_tiles(r.rect)
+		draw_rect(r.rect, _floor_color(r.public))
+		_draw_tiles(r.rect)
 	for r in rooms:
-		if not r.get("corridor", false):
-			var tag := "PUBLIC" if r.public else "PRIVATE"
-			var tag_col := Color(1, 0.8, 0.4, 0.9) if r.public else Color(0.6, 0.75, 1.0, 0.9)
-			draw_string(font, r.rect.position + Vector2(10, 22), r.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.75))
-			draw_string(font, r.rect.position + Vector2(10, 40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tag_col)
-	# Ritual circle decoration
-	draw_arc(rooms[5].rect.get_center() + Vector2(0, 20), 60, 0, TAU, 48, Color(0.7, 0.2, 0.9, 0.5), 3)
-	# Chute
-	draw_circle(chute_pos, chute_radius, Color(0.02, 0.02, 0.03))
-	draw_arc(chute_pos, chute_radius, 0, TAU, 32, Color(0.5, 0.45, 0.4), 4)
-	draw_string(font, chute_pos + Vector2(-40, chute_radius + 18), "BODY CHUTE", HORIZONTAL_ALIGNMENT_CENTER, 80, 12, Color(0.9, 0.85, 0.8))
-	# Supply closet shelves
-	var sc: Rect2 = rooms[3].rect
-	draw_rect(Rect2(sc.position.x + 150, sc.position.y + 50, 60, 12), Color(0.45, 0.32, 0.2))
-	draw_rect(Rect2(sc.position.x + 150, sc.position.y + 90, 60, 12), Color(0.45, 0.32, 0.2))
-	# Treasure pile
-	var tr: Rect2 = rooms[1].rect
-	draw_circle(tr.position + Vector2(tr.size.x - 50, 50), 22, Color(0.9, 0.75, 0.25))
-	draw_circle(tr.position + Vector2(tr.size.x - 75, 60), 14, Color(0.95, 0.8, 0.3))
+		var tag := "PUBLIC" if r.public else "PRIVATE"
+		var tag_col := Color(1, 0.8, 0.4, 0.9) if r.public else Color(0.6, 0.75, 1.0, 0.9)
+		draw_string(font, r.rect.position + Vector2(10, 22), r.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.75))
+		draw_string(font, r.rect.position + Vector2(10, 40), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tag_col)
+	# Carried things follow the goblin
+	if carry != null:
+		var col := Color(0.78, 0.64, 0.56) if carry_is_corpse() else Color(0.7, 0.72, 0.8)
+		var behind: Vector2 = player.position - player.facing.normalized() * 26.0
+		draw_line(player.position, behind, Color(0.4, 0.3, 0.2), 2)
+		if carry_is_corpse():
+			draw_rect(Rect2(behind - Vector2(18, 7), Vector2(36, 14)), col)
+		else:
+			draw_circle(behind, 10, col)
+	# Mop swing
+	if swing > 0.0:
+		draw_arc(player.position, 26, player.facing.angle() - 1.0, player.facing.angle() + 1.0, 12, Color(1, 1, 1, swing * 4.0), 3)
 
 
-func _floor_color(r: Dictionary) -> Color:
-	return Color(0.3, 0.3, 0.36) if r.public else Color(0.27, 0.22, 0.2)
+func _floor_color(public: bool) -> Color:
+	return Color(0.3, 0.3, 0.36) if public else Color(0.27, 0.22, 0.2)
 
 
 func _draw_tiles(rect: Rect2) -> void:
@@ -471,62 +856,102 @@ func _draw_tiles(rect: Rect2) -> void:
 		y += 40
 
 
-# --- HUD -------------------------------------------------------------------
+# --- HUD -----------------------------------------------------------------------
 
 func _build_hud() -> void:
 	_layer = CanvasLayer.new()
 	add_child(_layer)
-	var bar := UI.hbox(32)
+	var top := ColorRect.new()
+	top.color = Color(0, 0, 0, 0.55)
+	top.position = Vector2.ZERO
+	top.size = Vector2(1280, 52)
+	_layer.add_child(top)
+	var bar := UI.hbox(28)
 	bar.position = Vector2(16, 12)
 	_layer.add_child(bar)
-	_hud_time = UI.label("", 22, UI.GOLD)
-	_hud_clean = UI.label("", 22)
-	_hud_gear = UI.label("", 22)
-	bar.add_child(UI.label("Day %d  |  %s" % [Game.day, DUNGEON_NAME], 22, UI.MUTED))
+	bar.add_child(UI.label("%s (%s)" % [info.name, Gen.SIZES[info.size].label], 20, UI.MUTED))
+	_hud_time = UI.label("", 20, UI.GOLD)
+	_hud_clean = UI.label("", 20)
+	_hud_tool = UI.label("", 18, UI.ACCENT)
 	bar.add_child(_hud_time)
 	bar.add_child(_hud_clean)
-	bar.add_child(_hud_gear)
-	_hud_hint = UI.label("", 18, Color(1, 1, 1, 0.9))
-	_hud_hint.position = Vector2(16, 692)
+	bar.add_child(UI.label("Mop", 18, UI.MUTED))
+	_filth_bar = ProgressBar.new()
+	_filth_bar.max_value = MOP_MAX
+	_filth_bar.custom_minimum_size = Vector2(100, 18)
+	_filth_bar.show_percentage = false
+	_filth_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_filth_bar.add_theme_stylebox_override("fill", UI.style(Color(0.45, 0.3, 0.15), 3, 0))
+	_filth_bar.add_theme_stylebox_override("background", UI.style(Color(0.85, 0.85, 0.8), 3, 0))
+	bar.add_child(_filth_bar)
+	bar.add_child(_hud_tool)
+
+	var bottom := ColorRect.new()
+	bottom.color = Color(0, 0, 0, 0.55)
+	bottom.position = Vector2(0, 684)
+	bottom.size = Vector2(1280, 36)
+	_layer.add_child(bottom)
+	_hud_hint = UI.label("", 17, Color(1, 1, 1, 0.92))
+	_hud_hint.position = Vector2(16, 690)
 	_layer.add_child(_hud_hint)
-	_hud_toast = UI.label("", 20, UI.GOLD)
-	_hud_toast.position = Vector2(560, 692)
+	_hud_toast = UI.label("", 17, UI.GOLD)
+	_hud_toast.position = Vector2(640, 690)
 	_layer.add_child(_hud_toast)
+
+	_minimap = Control.new()
+	_minimap.position = Vector2(1280 - 230, 62)
+	_minimap.size = Vector2(220, 150)
+	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap.draw.connect(_draw_minimap)
+	_layer.add_child(_minimap)
 	_update_hud()
+
+
+func _draw_minimap() -> void:
+	var world: Vector2 = layout.world_size
+	var s := minf(_minimap.size.x / world.x, _minimap.size.y / world.y)
+	_minimap.draw_rect(Rect2(Vector2.ZERO, world * s), Color(0, 0, 0, 0.6))
+	for c in corridors:
+		_minimap.draw_rect(Rect2(c.rect.position * s, c.rect.size * s), _floor_color(c.public).lightened(0.2))
+	for r in rooms:
+		_minimap.draw_rect(Rect2(r.rect.position * s, r.rect.size * s), _floor_color(r.public).lightened(0.2))
+	for f in features:
+		if is_instance_valid(f) and f.counts() and f.remaining() > 0.0:
+			_minimap.draw_circle(f.anchor() * s, 1.6, Color(1, 0.3, 0.3))
+	_minimap.draw_circle(player.position * s, 3.0, Color(0.5, 1, 0.3))
 
 
 func _update_hud() -> void:
 	if _hud_time == null:
 		return
 	_hud_time.text = "Time %d" % ceili(maxf(0.0, time_left))
-	_hud_clean.text = "Clean %d%%" % int(cleanliness().score * 100)
-	_hud_gear.text = "Gear found %d" % collected.size()
+	_hud_clean.text = "Clean %d%%" % int(cleanliness() * 100)
+	_filth_bar.value = mop_filth
+	var t := ""
+	if tool.has("type"):
+		t = SupplyScript.TOOLS[tool.type].name
+		if tool.type == "sack":
+			t += " %d/%d" % [tool.charges, TreasureScript.SACK_CAPACITY]
+		elif tool.charges > 0:
+			t += " x%d" % tool.charges
+	_hud_tool.text = ("Holding: " + t) if t != "" else ""
+	_hud_hint.text = _hint_text()
 
 
-func _update_hint() -> void:
-	if _hud_hint == null:
-		return
-	var hint := "WASD move  |  hold SPACE scrub  |  E interact"
-	if carried_corpse != null:
-		hint = "Carry the body to the BODY CHUTE in Corpse Disposal, then press E"
-	elif _nearest_slime(REACH + 24.0) != null:
-		hint = "Press E to bonk the slime!"
-	else:
-		for t in tasks:
-			if t.done or player.position.distance_to(t.position) > t.radius + REACH:
-				continue
-			match t.kind:
-				"blood", "puddle":
-					hint = "Hold SPACE to scrub"
-				"trap":
-					hint = "Hold E to reset the trap"
-				"corpse":
-					hint = "Press E to pick up %s (and loot them)" % t.who
-	_hud_hint.text = hint
-
-
-func toast(text: String) -> void:
-	_messages.append({"text": text, "ttl": 2.5})
+func _hint_text() -> String:
+	if stun > 0.0:
+		return "Ow..."
+	for f in _near_features():
+		var h: String = f.hint()
+		if h != "":
+			return h
+	if carry != null:
+		if carry_is_corpse():
+			return "Drag the body to the Disposal Room. (E drops it.)"
+		return "Bring the %s to its armor stand. (E drops it.)" % carry.piece
+	if mop_filth >= MOP_MAX:
+		return "Mop is full of gunk. Rinse it at the bucket in the Maintenance Room."
+	return "WASD move | click swing mop | hold click or Space scrub | E interact"
 
 
 func _tick_messages(delta: float) -> void:
@@ -539,16 +964,21 @@ func _tick_messages(delta: float) -> void:
 
 func _show_intro() -> void:
 	_overlay = Control.new()
-	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.size = Vector2(1280, 720)
 	_layer.add_child(_overlay)
-	var v := UI.modal(_overlay, 640)
-	v.add_child(UI.label("Cleaning contract: %s" % DUNGEON_NAME, 28, UI.GOLD))
-	v.add_child(UI.label("Another party of heroes, another mess. Clean it up before the next lot arrives.", 18, Color.WHITE, true))
-	v.add_child(UI.label("PUBLIC rooms are what adventurers see: mess there costs 3x. PRIVATE rooms matter less.", 16, UI.MUTED, true))
-	v.add_child(UI.label("Scrub blood and slime, bonk slimes, reset traps, and dump bodies down the chute. Grab any gear you find.", 16, UI.MUTED, true))
+	var v := UI.modal(_overlay, 760)
+	v.add_child(UI.label(info.name, 30, UI.GOLD))
+	v.add_child(UI.label("Overlord: %s   |   %s dungeon, %d rooms   |   %d seconds" % [info.overlord, Gen.SIZES[info.size].label, rooms.size(), int(time_limit)], 16, UI.MUTED))
+	v.add_child(UI.label("Basic: blood stains, footprints, corpses, broken gear. PUBLIC rooms count 3x.", 16, Color.WHITE, true))
+	v.add_child(UI.label("Advanced features in this clean:", 18, UI.ACCENT))
+	for f in layout.features:
+		var fi: Dictionary = Gen.FEATURES[f]
+		var rare := "  [RARE]" if Gen.is_rare(f) else ""
+		var tag := (" (%s)" % fi.tag) if fi.tag != "" else ""
+		v.add_child(UI.label("%s%s%s: %s" % [fi.name, tag, rare, fi.desc], 15, UI.GOLD if rare != "" else Color.WHITE, true))
 	for r in recognitions:
-		v.add_child(UI.label(r, 16, Color(1, 0.7, 0.5), true))
-	v.add_child(UI.label("WASD move | hold SPACE scrub | E interact (hold on traps)", 16, Color.WHITE, true))
+		v.add_child(UI.label(r, 15, Color(1, 0.7, 0.5), true))
+	v.add_child(UI.label("WASD move | click to swing the mop | hold click (or Space) to scrub | E interact, hold E on cranks, runes and launchers", 14, UI.MUTED, true))
 	v.add_child(UI.button("Start cleaning (Space)", _start, 20))
 
 
@@ -563,12 +993,12 @@ func _start() -> void:
 
 func _show_results(result: Dictionary) -> void:
 	var holder := Control.new()
-	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.size = Vector2(1280, 720)
 	_layer.add_child(holder)
 	var v := UI.modal(holder, 560)
 	v.add_child(UI.label("Contract complete: grade %s" % result.grade, 30, UI.GOLD))
 	v.add_child(UI.label("Cleanliness: %d%%" % int(result.score * 100), 20))
-	v.add_child(UI.label("Mess left in public rooms: %d   private rooms: %d" % [result.public_left, result.private_left], 16, UI.MUTED))
-	v.add_child(UI.label("Pay: %d coin%s" % [result.pay, ("  + %d spotless bonus" % result.bonus) if result.bonus > 0 else ""], 20, UI.GOLD))
+	v.add_child(UI.label("Jobs left in public rooms: %d   private rooms: %d" % [result.public_left, result.private_left], 16, UI.MUTED))
+	v.add_child(UI.label("Pay %d%s%s = %d coin" % [result.pay, ("  + %d spotless bonus" % result.bonus) if result.bonus > 0 else "", ("  - %d bribes" % result.bribes) if result.bribes > 0 else "", result.net], 18, UI.GOLD, true))
 	v.add_child(UI.label("Broken gear collected: %d" % result.collected.size(), 18))
-	v.add_child(UI.button("Back to the workshop", func(): finished.emit(result), 20))
+	v.add_child(UI.button("Haul it back to the Workshop", func(): finished.emit(result), 20))

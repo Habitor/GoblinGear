@@ -11,30 +11,44 @@ Design notes live in Notion: [Goblin Gear](https://app.notion.com/p/Goblin-Gear-
 
 All art is placeholder shapes drawn in code, so there are no assets to import.
 
-## The vertical slice
+## How a run works
 
-One day is one full loop. You owe **Overlord Grimbald the Moderately Terrible 600 coin by day 7**.
+The **World Map** is the hub. You owe **Overlord Grimbald the Moderately Terrible 600 coin by day 14**.
 
-| Phase | What you do | Controls |
-| --- | --- | --- |
-| **Dungeon cleaning** | 90 second timer. Scrub blood and slime, bonk slimes (they leave puddles), reset tripped traps, carry bodies to the chute, grab loose gear. Mess in **public** rooms costs 3x as much as mess in **private** rooms. Pay is up to 80 coin plus a spotless bonus. | WASD / arrows move, hold Space to scrub, E to interact (hold E on traps) |
-| **Workshop** | Sew torn gear (cloth and leather) with the tracing minigame. Metal and wood gear needs stations you don't own yet, so it can only be scrapped. Mended gear can be **sabotaged**. | Mouse: hold the left button and trace the tear |
-| **Market: preparation** | Place gear on a 6x4 display grid. Items of the same material (cloth, leather) touching each other sell for +10% per neighbour, up to +30%. | Click item, click cell. R rotates. Right-click takes an item back. "Auto-arrange" does it for you. |
-| **Market: sales** | 4 or more customers (more with reputation) from 4 types: Rookie Knight, Grizzled Ranger, Shifty Rogue, Pampered Paladin. They tell you what they need; click items to recommend them. | Click items, then "Recommend selected" |
-| **Market: shopping** | One upgrade per phase: Industrial Mop, Silver Needle, Folding Table Extension. | Click "Buy" |
-| **End of day** | Pay the overlord, read the gossip about who survived. | |
+- **Dungeons** (one Small, one Medium, one Large): take a cleaning job. It uses the day, and afterwards you go straight to the Workshop. A cleaned dungeon reopens the day after.
+- **Puddleby Market**: work your stall. It uses the day.
+- **Your Workshop**: repair, sabotage and scrap gear. Free, any time.
+- **Wait a day**, or pay the overlord, from the map.
 
-## Design decisions made for the slice
+## Dungeon Cleaning
 
-These fill gaps in the design notes so the loop could be built. All are easy to change, and most live as constants at the top of a script.
+Every clean builds a new random dungeon for that size, and rolls its advanced features fresh (testing mode; later dungeons will have fixed features).
 
-- **Time structure:** one day per loop, a 600 coin debt, a day 7 deadline. Missing it, or getting run out of town, ends the run. (`scripts/autoload/game.gd`)
-- **Sabotage payoff:** when a buyer of sabotaged gear falls, their body appears in the next dungeon, named, carrying the gear you sold them plus extra loot based on how rich they were. The dungeon intro calls them out. The end-of-day gossip says who didn't come back.
-- **Survival odds:** 15% base for a Quest, 30% for a Delve, plus up to 20% for poor quality, plus 55% if anything was sabotaged.
-- **Quest vs Delve:** Quest customers care more about quality when paying (0.3x to 1.3x of base value). Delvers pay a flatter 0.5x to 1.1x but are twice as likely to die.
-- **Suspicion:** a visible meter at the market. Each customer who spots sabotage adds 30 and walks off without buying. It cools by 10 overnight. At 100 you are run out of town. Each customer type has its own chance to spot it, from 10% (Paladin) to 60% (Rogue).
-- **Sales mismatch:** an exact match pays full price. A partial match (extra item or missing item) leads to a haggle at 70% for the matching items if the customer is patient enough, otherwise they leave. No matching items at all and they leave.
-- **Repair quality:** sewing quality is coverage squared, times accuracy, plus a small speed bonus. Under 35% the item is ruined and scrapped. Quality tiers: Shoddy, Decent (50%), Fine (70%), Masterwork (90%).
+| Size | Rooms | Advanced features | Rare cap | Time | Reward |
+| --- | --- | --- | --- | --- | --- |
+| Small | 5 to 7 | 1 to 2 | 1 | 120 s | up to 60 |
+| Medium | 8 to 12 | 2 to 3 | 1 | 200 s | up to 100 |
+| Large | 13 to 16 | 3 to 4 | 2 | 300 s | up to 150 |
+
+Each advanced-feature pick has a 30% chance to be rare while the cap allows. Mess in **public** rooms counts 3x; **private** rooms 1x. A spotless clean earns a bonus.
+
+**Private rooms:** every dungeon has a Maintenance Room (mop bucket, lit torch, treasure sack) and exactly one Disposal Room (Bottomless Pit unless a rare variant rolled). A Trap Room (wire, chalk, darts) appears when Tripwires, Runes or Sleep Darts are present, and Barracks when there are Mobs.
+
+**Basic features (always):** blood stains (puddles), footprints, corpses (dragging one leaves a blood trail), broken gear.
+
+**Puddles** are slippery, make you track footprints when you walk out of them, and dirty the mop. A full mop has to be rinsed at the Maintenance Room bucket.
+
+**Common features:** Tripwires, Runes, Pit Trap, Torches, Sleep Darts, Slimes (three bonks), Mobs (bribe for 3 coin, taken from your pay).
+**Rare features:** Reanimator, Gluttony Demon, Animated Armor, Spilled Treasure.
+Monsters wander, track footprints through puddles and set off traps. Undead from the Reanimator roam the whole dungeon and don't count as mess themselves.
+
+**Controls:** WASD move, click to swing the mop, hold click (or Space) to scrub, E to interact. Hold E on pit cranks, runes, dart launchers and the mop bucket.
+
+Overlords only name the dungeons and their Mobs for now.
+
+## Workshop and Market
+
+Unchanged from the first slice: the sewing minigame, sabotage and scrap in the Workshop; the display grid, four customer types, haggling, suspicion and the upgrade shop at the market.
 
 ## Project layout
 
@@ -42,10 +56,12 @@ These fill gaps in the design notes so the loop could be built. All are easy to 
 scenes/main.tscn            Entry scene, runs the day loop (scripts/main.gd)
 scripts/autoload/game.gd    Run state: coin, debt, inventory, suspicion, pricing, survival rolls
 scripts/data/               Item and customer catalogues
-scripts/dungeon/            Cleaning phase (level, goblin, slimes, mess tasks)
+scripts/world/world_map.gd  World Map hub
+scripts/dungeon/            Cleaning phase: generator, runtime, goblin
+scripts/dungeon/features/   One script per dungeon feature (puddles, traps, monsters, ...)
 scripts/workshop/           Repair list and the sewing minigame
 scripts/market/             Stall grid, sales and the upgrade shop
-scripts/flow/               Title, end-of-day summary, end screens
+scripts/flow/               Title and end screens
 tests/smoke_test.tscn       Headless test that plays a full day
 tests/screenshots.tscn      Renders each screen to PNG (needs a display)
 ```
@@ -57,11 +73,11 @@ godot --headless --path . --import
 godot --headless --path . res://tests/smoke_test.tscn
 ```
 
-The smoke test drives every phase through its public functions: it cleans the whole dungeon, checks every room is reachable, sews every item, sells to every customer, and checks that a sabotaged buyer turns up dead in the next dungeon. It prints `RESULT: PASS` and exits with code 0.
+The smoke test checks 450 generated layouts against the size, feature and private-room rules, checks every room is reachable, exercises each trap and feature, and runs a bot that cleans dungeons of every size to spotless with every feature turned on. It also runs the World Map flow, Workshop and Market. It prints `RESULT: PASS` and exits with code 0.
 
 ## Screenshots
 
 | | |
 | --- | --- |
-| ![Dungeon](docs/screenshots/2_dungeon_play.png) | ![Sewing](docs/screenshots/6_sewing_result.png) |
-| ![Workshop](docs/screenshots/7_workshop_after.png) | ![Market](docs/screenshots/9_market_sales.png) |
+| ![World Map](docs/screenshots/world_map.png) | ![Dungeon intro](docs/screenshots/dungeon_intro.png) |
+| ![Medium dungeon](docs/screenshots/dungeon_medium.png) | ![Large dungeon](docs/screenshots/dungeon_large.png) |

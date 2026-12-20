@@ -1,11 +1,14 @@
 extends Node
-## Runs the day loop: Dungeon -> Workshop -> Market -> Summary -> next day.
+## Runs the game flow around the World Map hub:
+##   Map -> Dungeon -> Workshop -> Map
+##   Map -> Market -> Map
+##   Map -> Workshop -> Map
 
 const TitleScript = preload("res://scripts/flow/title_screen.gd")
+const MapScript = preload("res://scripts/world/world_map.gd")
 const DungeonScript = preload("res://scripts/dungeon/dungeon.gd")
 const WorkshopScript = preload("res://scripts/workshop/workshop.gd")
 const MarketScript = preload("res://scripts/market/market.gd")
-const SummaryScript = preload("res://scripts/flow/day_summary.gd")
 const EndScript = preload("res://scripts/flow/end_screen.gd")
 
 var current: Node
@@ -30,45 +33,51 @@ func show_title() -> void:
 
 func start_game() -> void:
 	Game.new_game()
-	start_dungeon()
+	show_map()
 
 
-func start_dungeon() -> void:
+func show_map() -> void:
+	if _check_game_over():
+		return
+	var m := MapScript.new()
+	m.dungeon_chosen.connect(start_dungeon)
+	m.market_chosen.connect(start_market)
+	m.workshop_chosen.connect(start_workshop)
+	_swap(m)
+
+
+func start_dungeon(dg: Dictionary) -> void:
+	Game.take_dungeon_job(dg)
 	var d := DungeonScript.new()
+	d.setup(dg)
 	d.finished.connect(func(_result): start_workshop())
 	_swap(d)
 
 
 func start_workshop() -> void:
 	var w := WorkshopScript.new()
-	w.finished.connect(start_market)
+	w.finished.connect(show_map)
 	_swap(w)
 
 
 func start_market() -> void:
+	Game.pass_day()
 	var m := MarketScript.new()
-	m.finished.connect(_after_market)
+	m.finished.connect(show_map)
 	_swap(m)
 
 
-func _after_market() -> void:
+func _check_game_over() -> bool:
 	if Game.is_run_out_of_town():
 		show_end(false, "Run out of town", "Word spread about your 'creative' stitching. You'll need a much better disguise than Groucho glasses now.")
-		return
-	var s := SummaryScript.new()
-	s.next_day.connect(_after_summary)
-	_swap(s)
-
-
-func _after_summary() -> void:
+		return true
 	if Game.is_victory():
 		show_end(true, "Debt paid!", "%s grudgingly tears up your contract. You are a free goblin, with a very particular set of cleaning skills." % Game.OVERLORD)
-		return
+		return true
 	if Game.is_deadline_missed():
 		show_end(false, "Out of time", "%s has run out of patience. You are now the dungeon's newest decorative doorstop." % Game.OVERLORD)
-		return
-	Game.advance_day()
-	start_dungeon()
+		return true
+	return false
 
 
 func show_end(good: bool, title: String, body: String) -> void:

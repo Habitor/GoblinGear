@@ -340,7 +340,7 @@ func enter_shop() -> void:
 	grid.selected_uids.clear()
 	_title.text = "%s: shopping" % MARKET_NAME
 	UI.clear(_below)
-	_below.add_child(UI.button("Head home  >", func(): finished.emit(), 20))
+	_below.add_child(UI.button("Back to the World Map  >", func(): finished.emit(), 20))
 	refresh_shop()
 
 
