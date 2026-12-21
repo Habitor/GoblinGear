@@ -52,7 +52,7 @@ func _ready() -> void:
 	var spacer2 := Control.new()
 	spacer2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(spacer2)
-	footer.add_child(UI.button("Put on disguise and go to market  >", _done, 20))
+	footer.add_child(UI.button("Back to the World Map  >", _done, 20))
 	root.add_child(footer)
 	refresh()
 
