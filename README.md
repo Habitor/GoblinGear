@@ -26,9 +26,9 @@ Every clean builds a new random dungeon for that size, and rolls its advanced fe
 
 | Size | Rooms | Advanced features | Rare cap | Time | Reward |
 | --- | --- | --- | --- | --- | --- |
-| Small | 5 to 7 | 1 to 2 | 1 | 5 min | up to 60 |
-| Medium | 8 to 12 | 2 to 3 | 1 | 8 min | up to 100 |
-| Large | 13 to 16 | 3 to 4 | 2 | 10 min | up to 150 |
+| Small | 5 to 7 | 1 to 2 | 1 | 3 min | up to 60 |
+| Medium | 8 to 12 | 2 to 3 | 1 | 5 min | up to 100 |
+| Large | 13 to 16 | 3 to 4 | 2 | 8 min | up to 150 |
 
 Each advanced-feature pick has a 30% chance to be rare while the cap allows. Every public room can be reached through other public rooms. Mess in **public** rooms counts 3x; **private** rooms 1x. A spotless clean earns a bonus.
 

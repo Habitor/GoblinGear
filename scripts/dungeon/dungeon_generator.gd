@@ -8,9 +8,9 @@ extends RefCounted
 ## are Mobs. Advanced features are re-rolled on every clean for now.
 
 const SIZES := {
-	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "max_rare": 1, "time": 300.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
-	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "max_rare": 1, "time": 480.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
-	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "max_rare": 2, "time": 600.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
+	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "max_rare": 1, "time": 180.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
+	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "max_rare": 1, "time": 300.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
+	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "max_rare": 2, "time": 480.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
 }
 
 const COMMON := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs"]

@@ -620,5 +620,5 @@ func test_slime_trail() -> void:
 	d.queue_free()
 	await get_tree().process_frame
 	# Filth rate: about 10.7 seconds of scrubbing puddles to fill the mop.
-	check(Gen.SIZES.small.time == 300.0 and Gen.SIZES.medium.time == 480.0 and Gen.SIZES.large.time == 600.0, "time limits are 5, 8 and 10 minutes")
+	check(Gen.SIZES.small.time == 180.0 and Gen.SIZES.medium.time == 300.0 and Gen.SIZES.large.time == 480.0, "time limits are 3, 5 and 8 minutes")
 	check(absf(DungeonScript.MOP_MAX / DungeonScript.FILTH_PER_SECOND - 10.7) < 0.1, "mop takes ~10.7s of scrubbing to fill")
