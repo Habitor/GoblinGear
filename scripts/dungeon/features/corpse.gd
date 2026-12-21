@@ -7,6 +7,8 @@ var is_mob := false
 var items: Array = []
 var carried := false
 var disposed := false
+## How far this body has been dragged; its blood trail dries up with distance.
+var dragged := 0.0
 
 
 func counts() -> bool:

@@ -510,6 +510,14 @@ func test_mechanics() -> void:
 		d.step(DT, Vector2(1, 0), false, false, false, false)
 		d.step(DT, Vector2(-1, 0), false, false, false, false)
 	check(d.puddles.size() > n_blood, "dragging a body leaves a blood trail")
+	var trail: Array = d.puddles.slice(n_blood).filter(func(p): return p.kind == "blood")
+	check(trail.size() >= 2 and trail[-1].radius < trail[0].radius, "the trail's drops get smaller (%.1f -> %.1f)" % [trail[0].radius if trail.size() > 0 else 0.0, trail[-1].radius if trail.size() > 0 else 0.0])
+	corpse.dragged = d.TRAIL_LENGTH
+	var n_dry = d.puddles.filter(func(p): return p.kind == "blood").size()
+	for i in 30:
+		d.step(DT, Vector2(1, 0), false, false, false, false)
+		d.step(DT, Vector2(-1, 0), false, false, false, false)
+	check(d.puddles.filter(func(p): return p.kind == "blood").size() == n_dry, "after a long drag the body stops bleeding")
 
 	# Mobs: bribe
 	var mob = _first(d, "monster.gd", func(m): return m.kind == "mob")

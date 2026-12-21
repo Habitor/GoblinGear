@@ -41,6 +41,13 @@ const FILTH_PER_SECOND := 28.0 / 3.0
 const SCRUB_DELAY := 0.15
 const MAX_FOOTPRINTS := 90
 const TRAIL_SPACING := 48.0
+## A dragged body bleeds less the further it goes, like footprints fading:
+## drops shrink from TRAIL_START_RADIUS to TRAIL_END_RADIUS over
+## TRAIL_LENGTH px of dragging, then stop. The distance stays with the body,
+## so putting it down and picking it up again doesn't restart the trail.
+const TRAIL_LENGTH := 360.0
+const TRAIL_START_RADIUS := 13.0
+const TRAIL_END_RADIUS := 5.0
 const GOLD_BY_SIZE := {"small": 10, "medium": 16, "large": 22}
 
 var info := {}           # the World Map entry: name, overlord, size, mob
@@ -554,9 +561,12 @@ func _move_player(delta: float, input: Vector2, mop_down: bool) -> void:
 		move_creature(player, vel * delta, PLAYER_RADIUS)
 		if carry != null and carry_is_corpse():
 			_drag_dist += before.distance_to(player.position)
+			carry.dragged += before.distance_to(player.position)
 			if _drag_dist >= TRAIL_SPACING:
 				_drag_dist = 0.0
-				spawn_puddle("blood", player.position - player.facing.normalized() * 20.0, rng.randf_range(9, 13))
+				if carry.dragged < TRAIL_LENGTH:
+					var r := lerpf(TRAIL_START_RADIUS, TRAIL_END_RADIUS, carry.dragged / TRAIL_LENGTH)
+					spawn_puddle("blood", player.position - player.facing.normalized() * 20.0, r * rng.randf_range(0.9, 1.1))
 
 
 func _mop_point() -> Vector2:
