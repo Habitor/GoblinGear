@@ -138,6 +138,8 @@ func test_generator() -> void:
 				problems.append("fewer than 3 public rooms")
 			if not _graph_connected(L):
 				problems.append("not connected")
+			if not _public_connected(L):
+				problems.append("public rooms not connected through public rooms")
 			if not problems.is_empty():
 				bad.append("%s #%d: %s" % [size, i, ", ".join(problems)])
 	check(bad.is_empty(), "450 layouts obey the size/feature/private-room rules")
@@ -159,6 +161,23 @@ func _graph_connected(L: Dictionary) -> bool:
 					seen[pair[1]] = true
 					stack.append(pair[1])
 	return seen.size() == n
+
+
+func _public_connected(L: Dictionary) -> bool:
+	var pub = {}
+	for r in L.rooms:
+		if r.public:
+			pub[r.id] = true
+	var seen = {0: true}
+	var stack = [0]
+	while not stack.is_empty():
+		var a: int = stack.pop_back()
+		for e in L.edges:
+			for pair in [[e[0], e[1]], [e[1], e[0]]]:
+				if pair[0] == a and pub.has(pair[1]) and not seen.has(pair[1]):
+					seen[pair[1]] = true
+					stack.append(pair[1])
+	return seen.size() == pub.size()
 
 
 func _make_dungeon(size: String, seed_value: int, forced: Array) -> Node2D:
@@ -249,6 +268,9 @@ func test_mechanics() -> void:
 	# Pit
 	var pit = _first(d, "pit_trap.gd")
 	d.stun = 0.0
+	d.tool = {}  # so a nearby smudged rune doesn't grab the held E instead
+	for m in d.monsters:
+		m.sleep = 100.0  # a wandering monster would spring the pit again
 	d.player.position = pit.anchor()
 	for i in 60:
 		d.step(DT, Vector2.ZERO, false, false, false, true)
@@ -295,9 +317,21 @@ func test_mechanics() -> void:
 	check(is_instance_valid(blood) and blood.progress == before, "a filthy mop won't clean puddles")
 	var bucket = _first(d, "mop_bucket.gd")
 	d.player.position = bucket.position
+	d._interact()
+	check(bucket.carried and d.tool.get("type") == "bucket", "picked up the water bucket")
+	d.player.position = blood.position + Vector2(200, 0)
+	d.player.facing = Vector2.RIGHT
+	d._interact()
+	check(not bucket.carried and d.tool.is_empty(), "E sets the bucket down when nothing else is near")
+	d.player.position = bucket.position - Vector2(16, 0)
 	for i in 45:
-		d.step(DT, Vector2.ZERO, false, false, false, true)
-	check(d.mop_filth == 0.0, "mop rinsed at the bucket")
+		d.step(DT, Vector2.ZERO, true, false, false, false)
+	check(d.mop_filth == 0.0, "scrubbing the bucket washes the mop")
+	d.player.position = bucket.position
+	d._interact()
+	d.player.position = _supply(d, "wire").position
+	d._interact()
+	check(d.tool.get("type") == "wire" and not bucket.carried, "another nearby interactable wins over setting the bucket down")
 
 	# Corpse drag leaves blood
 	var corpse = _first(d, "corpse.gd", func(c): return not c.is_mob)
@@ -406,7 +440,11 @@ func bot_clean(size: String, forced: Array, seed_value: int) -> void:
 			continue
 		if d.mop_filth >= d.MOP_MAX - 1.0:
 			var b = _first(d, "mop_bucket.gd")
-			_hold_until(d, b, func(): return d.mop_filth <= 0.0)
+			for i in 60:
+				if d.mop_filth <= 0.0:
+					break
+				_tp(d, b.position - d.player.facing.normalized() * 16.0)
+				d.step(DT, Vector2.ZERO, true, false, false, false)
 			continue
 		var target = null
 		for f in d.features:
@@ -582,4 +620,5 @@ func test_slime_trail() -> void:
 	d.queue_free()
 	await get_tree().process_frame
 	# Filth rate: about 10.7 seconds of scrubbing puddles to fill the mop.
+	check(Gen.SIZES.small.time == 300.0 and Gen.SIZES.medium.time == 480.0 and Gen.SIZES.large.time == 600.0, "time limits are 5, 8 and 10 minutes")
 	check(absf(DungeonScript.MOP_MAX / DungeonScript.FILTH_PER_SECOND - 10.7) < 0.1, "mop takes ~10.7s of scrubbing to fill")

@@ -8,9 +8,9 @@ extends RefCounted
 ## are Mobs. Advanced features are re-rolled on every clean for now.
 
 const SIZES := {
-	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "max_rare": 1, "time": 120.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
-	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "max_rare": 1, "time": 200.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
-	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "max_rare": 2, "time": 300.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
+	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "max_rare": 1, "time": 300.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
+	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "max_rare": 1, "time": 480.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
+	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "max_rare": 2, "time": 600.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
 }
 
 const COMMON := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs"]
@@ -139,35 +139,26 @@ static func generate(size_id: String, rng: RandomNumberGenerator, forced_feature
 		var center := MARGIN + Vector2(c) * SLOT + SLOT / 2.0 + Vector2(rng.randf_range(-15, 15), rng.randf_range(-12, 12))
 		rooms.append({"id": i, "cell": c, "rect": Rect2(center - Vector2(w, h) / 2.0, Vector2(w, h)), "public": true, "kind": "public", "name": ""})
 
-	# Entrance and private rooms. Private rooms prefer dead ends.
-	var degree: Array = []
-	degree.resize(cells.size())
-	degree.fill(0)
-	for e in edges:
-		degree[e[0]] += 1
-		degree[e[1]] += 1
+	# Entrance and private rooms. Every public room must be reachable through
+	# other public rooms, so private rooms are always peeled off as leaves of
+	# the spanning tree of rooms that are still public.
 	rooms[0].name = "Gate House"
 	rooms[0].kind = "entrance"
-	var candidates: Array = range(1, cells.size())
-	var order: Array = []
-	# Dead ends first, shuffled (seeded) within each degree.
-	var by_degree := {}
-	for c in candidates:
-		if not by_degree.has(degree[c]):
-			by_degree[degree[c]] = []
-		by_degree[degree[c]].append(c)
-	var keys: Array = by_degree.keys()
-	keys.sort()
-	for k in keys:
-		var group: Array = by_degree[k]
-		for i in range(group.size() - 1, 0, -1):
-			var j := rng.randi_range(0, i)
-			var tmp = group[i]
-			group[i] = group[j]
-			group[j] = tmp
-		order.append_array(group)
+	var tree: Array = edges.slice(0, cells.size() - 1)
+	var public_ids: Array = range(cells.size())
 	for p in privates:
-		var idx: int = order.pop_front()
+		var leaves: Array = []
+		for id in public_ids:
+			if id == 0:
+				continue
+			var deg := 0
+			for e in tree:
+				if (e[0] == id and public_ids.has(e[1])) or (e[1] == id and public_ids.has(e[0])):
+					deg += 1
+			if deg <= 1:
+				leaves.append(id)
+		var idx: int = leaves[rng.randi_range(0, leaves.size() - 1)]
+		public_ids.erase(idx)
 		rooms[idx].public = false
 		rooms[idx].kind = p
 		rooms[idx].name = PRIVATE_ROOMS[p]

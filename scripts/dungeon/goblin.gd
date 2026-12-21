@@ -8,6 +8,7 @@ var stun_kind := ""
 var carry_kind := ""
 var tool_color := Color(0, 0, 0, 0)
 var swing := 0.0
+var has_bucket := false
 var _t := 0.0
 
 
@@ -47,5 +48,8 @@ func _draw() -> void:
 	draw_line(Vector2(6, 4), mop_end, Color(0.6, 0.45, 0.25), 3)
 	draw_circle(mop_end, 6, Color(0.85, 0.85, 0.7))
 	# Tool in the other hand
-	if tool_color.a > 0.0:
+	if has_bucket:
+		draw_rect(Rect2(-24, 0, 14, 14), Color(0.45, 0.45, 0.5))
+		draw_rect(Rect2(-22, 2, 10, 6), Color(0.35, 0.5, 0.6))
+	elif tool_color.a > 0.0:
 		draw_circle(Vector2(-12, 6), 5, tool_color)

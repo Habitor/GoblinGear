@@ -26,23 +26,23 @@ Every clean builds a new random dungeon for that size, and rolls its advanced fe
 
 | Size | Rooms | Advanced features | Rare cap | Time | Reward |
 | --- | --- | --- | --- | --- | --- |
-| Small | 5 to 7 | 1 to 2 | 1 | 120 s | up to 60 |
-| Medium | 8 to 12 | 2 to 3 | 1 | 200 s | up to 100 |
-| Large | 13 to 16 | 3 to 4 | 2 | 300 s | up to 150 |
+| Small | 5 to 7 | 1 to 2 | 1 | 5 min | up to 60 |
+| Medium | 8 to 12 | 2 to 3 | 1 | 8 min | up to 100 |
+| Large | 13 to 16 | 3 to 4 | 2 | 10 min | up to 150 |
 
-Each advanced-feature pick has a 30% chance to be rare while the cap allows. Mess in **public** rooms counts 3x; **private** rooms 1x. A spotless clean earns a bonus.
+Each advanced-feature pick has a 30% chance to be rare while the cap allows. Every public room can be reached through other public rooms. Mess in **public** rooms counts 3x; **private** rooms 1x. A spotless clean earns a bonus.
 
-**Private rooms:** every dungeon has a Maintenance Room (mop bucket, lit torch, treasure sack) and exactly one Disposal Room (Bottomless Pit unless a rare variant rolled). A Trap Room (wire, chalk, darts) appears when Tripwires, Runes or Sleep Darts are present, and Barracks when there are Mobs.
+**Private rooms:** every dungeon has a Maintenance Room (water bucket, lit torch, treasure sack) and exactly one Disposal Room (Bottomless Pit unless a rare variant rolled). A Trap Room (wire, chalk, darts) appears when Tripwires, Runes or Sleep Darts are present, and Barracks when there are Mobs.
 
 **Basic features (always):** blood stains (puddles), footprints, corpses (dragging one leaves a blood trail), broken gear.
 
-**Puddles** are slippery, make you track footprints when you walk out of them, and dirty the mop (about 11 seconds of scrubbing fills it). A full mop has to be rinsed at the Maintenance Room bucket. Slimes drip slime every ~110 px they travel, but never onto an existing puddle.
+**Puddles** are slippery, make you track footprints when you walk out of them, and dirty the mop (about 11 seconds of scrubbing fills it). A full mop has to be washed by scrubbing the water bucket, which starts in the Maintenance Room. You can carry the bucket as equipment (E to pick up, E to set it down when nothing else is nearby to interact with). Slimes drip slime every ~110 px they travel, but never onto an existing puddle.
 
 **Common features:** Tripwires, Runes, Pit Trap, Torches, Sleep Darts, Slimes (three bonks), Mobs (bribe for 3 coin, taken from your pay).
 **Rare features:** Reanimator, Gluttony Demon, Animated Armor, Spilled Treasure.
 Monsters wander, track footprints through puddles and set off traps. Undead from the Reanimator roam the whole dungeon and don't count as mess themselves.
 
-**Controls:** WASD move, click to swing the mop, hold click (or Space) to scrub, E to interact. Hold E on pit cranks, runes, dart launchers and the mop bucket.
+**Controls:** WASD move, click to swing the mop, hold click (or Space) to scrub, E to interact. Hold E on pit cranks, runes and dart launchers.
 
 Overlords only name the dungeons and their Mobs for now.
 

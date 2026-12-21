@@ -6,8 +6,8 @@ extends Node2D
 ## much as mess in private rooms.
 ##
 ## Controls: WASD move, click to swing the mop (bonk), hold the left mouse
-## button (or Space) to scrub, E to interact (hold E on cranks, runes,
-## launchers and the mop bucket).
+## button (or Space) to scrub, E to interact (hold E on cranks, runes and
+## launchers). The water bucket is carryable; scrub it to wash the mop.
 
 signal finished(result: Dictionary)
 
@@ -529,6 +529,7 @@ func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, int
 	player.stun_kind = stun_kind
 	player.carry_kind = "" if carry == null else ("corpse" if carry_is_corpse() else "armor")
 	player.tool_color = SupplyScript.TOOLS[tool.type].color if tool.has("type") else Color(0, 0, 0, 0)
+	player.has_bucket = tool.get("type", "") == "bucket"
 	player.swing = swing
 	_update_hud()
 	if time_left <= 0.0 or is_spotless():
@@ -566,12 +567,16 @@ func _scrub(delta: float) -> bool:
 	var rate := 1.6 if Game.upgrades.get("mop", false) else 1.0
 	var did := false
 	var mp := _mop_point()
+	var bucket = _ground_bucket()
+	if bucket != null and mop_filth > 0.0 and bucket.position.distance_to(mp) <= REACH:
+		bucket.rinse(delta)
+		return true
 	for pd in puddles.duplicate():
 		if pd.position.distance_to(mp) > pd.radius + 22.0:
 			continue
 		if pd.is_puddle() and mop_filth >= MOP_MAX:
 			if _filth_warned <= 0.0:
-				toast("Your mop is filthy! Rinse it in the Maintenance Room.")
+				toast("Your mop is filthy! Scrub the water bucket to wash it.")
 				_filth_warned = 3.0
 			continue
 		did = true
@@ -581,6 +586,29 @@ func _scrub(delta: float) -> bool:
 		if pd.remaining() <= 0.0:
 			remove_feature(pd)
 	return did
+
+
+func _ground_bucket():
+	for f in features:
+		if is_instance_valid(f) and f.get_script() == BucketScript and not f.carried:
+			return f
+	return null
+
+
+func take_bucket(b: Node2D) -> void:
+	_drop_bucket()
+	b.carried = true
+	tool = {"type": "bucket", "charges": -1, "node": b}
+	toast("Picked up the water bucket. E puts it down.")
+
+
+func _drop_bucket() -> void:
+	if tool.get("type", "") != "bucket":
+		return
+	var b = tool.node
+	b.carried = false
+	b.position = player.position + player.facing.normalized() * 22.0
+	tool = {}
 
 
 func _swing() -> void:
@@ -609,6 +637,9 @@ func _interact() -> void:
 			return
 	if carry != null:
 		_drop_carry()
+	elif tool.get("type", "") == "bucket":
+		_drop_bucket()
+		toast("Set the bucket down.")
 
 
 func _hold(delta: float) -> void:
@@ -634,6 +665,7 @@ func carry_is_corpse() -> bool:
 
 
 func take_tool(kind: String) -> void:
+	_drop_bucket()
 	var t: Dictionary = SupplyScript.TOOLS[kind]
 	tool = {"type": kind, "charges": t.charges}
 	var uses := "" if t.charges <= 0 else " (%d uses)" % t.charges
@@ -958,7 +990,9 @@ func _hint_text() -> String:
 			return "Drag the body to the Disposal Room. (E drops it.)"
 		return "Bring the %s to its armor stand. (E drops it.)" % carry.piece
 	if mop_filth >= MOP_MAX:
-		return "Mop is full of gunk. Rinse it at the bucket in the Maintenance Room."
+		return "Mop is full of gunk. Scrub the water bucket to wash it."
+	if tool.get("type", "") == "bucket":
+		return "Carrying the water bucket. E sets it down."
 	return "WASD move | click swing mop | hold click or Space scrub | E interact"
 
 
@@ -986,7 +1020,7 @@ func _show_intro() -> void:
 		v.add_child(UI.label("%s%s%s: %s" % [fi.name, tag, rare, fi.desc], 15, UI.GOLD if rare != "" else Color.WHITE, true))
 	for r in recognitions:
 		v.add_child(UI.label(r, 15, Color(1, 0.7, 0.5), true))
-	v.add_child(UI.label("WASD move | click to swing the mop | hold click (or Space) to scrub | E interact, hold E on cranks, runes and launchers", 14, UI.MUTED, true))
+	v.add_child(UI.label("WASD move | click to swing the mop | hold click (or Space) to scrub | E interact, hold E on cranks, runes and launchers. Carry the water bucket around and scrub it to wash the mop", 14, UI.MUTED, true))
 	v.add_child(UI.button("Start cleaning (Space)", _start, 20))
 
 

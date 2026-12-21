@@ -8,6 +8,7 @@ const TOOLS := {
 	"darts": {"name": "Sleep Darts", "charges": 2, "color": Color(0.5, 0.7, 1.0)},
 	"torch": {"name": "Lit Torch", "charges": -1, "color": Color(1.0, 0.6, 0.2)},
 	"sack": {"name": "Treasure Sack", "charges": 0, "color": Color(0.7, 0.55, 0.3)},
+	"bucket": {"name": "Water Bucket", "charges": -1, "color": Color(0.35, 0.5, 0.6)},
 }
 
 var tool := "wire"
