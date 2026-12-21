@@ -39,12 +39,15 @@ const ROOM_GUARD := Rect2(730, 560, 400, 400)
 const ROOM_TREASURE := Rect2(60, 620, 220, 280)
 const ROOM_MAINT := Rect2(900, 170, 260, 310)
 const ROOM_DISPOSAL := Rect2(440, 170, 260, 290)
-const HALL_ENTRANCE := Rect2(890, 930, 80, 210)
-const HALL_TREASURE := Rect2(250, 705, 510, 110)
-const ALCOVE := Rect2(1100, 710, 110, 100)
-const HALL_SECRET := Rect2(965, 450, 80, 140)
-const HALL_DISPOSAL := Rect2(670, 270, 260, 90)
+const HALL_ENTRANCE := Rect2(890, 920, 80, 230)
+const HALL_TREASURE := Rect2(240, 705, 530, 110)
+const ALCOVE := Rect2(1090, 710, 120, 100)
+const HALL_SECRET := Rect2(965, 440, 80, 160)
+const HALL_DISPOSAL := Rect2(660, 270, 280, 90)
 const WORLD := Vector2(1300, 1520)
+# Halls reach 40 px into each room they join. A creature's centre has to stay
+# its radius away from every edge, so overlaps under twice the knight's radius
+# (32 px) leave a sliver at each doorway that nobody can stand in.
 
 const KNIGHT_START := Vector2(930, 1380)
 const SKELETON_HOME := Vector2(960, 690)

@@ -141,8 +141,11 @@ func test_tutorial(speedy: bool) -> void:
 	add_child(t)
 	await get_tree().process_frame
 	check(t.state == "knight" and not t.player.visible, "%s: starts as the knight" % label)
-	# Walk north out of the Entrance Hall into the Guard Room.
-	_tick(t, 120, {"move": Vector2.UP})
+	# Walk north out of the Entrance Hall into the Guard Room, in small
+	# steps like a real frame rate (big steps can hop over a gap at a doorway).
+	var full_up := {"move": Vector2.UP, "attack": false, "mop_down": false, "interact_pressed": false, "interact_held": false}
+	for i in 600:
+		t.tick(1.0 / 144.0, full_up)
 	check(t.knight.position.y < t.ROOM_GUARD.end.y, "%s: knight walks into the Guard Room (%s)" % [label, str(t.knight.position)])
 	# The portcullis keeps the knight out of the treasure hall for now.
 	t.knight.position = Vector2(780, 760)
@@ -162,8 +165,10 @@ func test_tutorial(speedy: bool) -> void:
 	_tick(t, 60)
 	check(t.knight.flash >= 0.0, "%s: knight survives the skeleton" % label)
 	# Over to the chest.
-	t.knight.position = Vector2(700, 760)
-	_tick(t, 200, {"move": Vector2.LEFT})
+	t.knight.position = Vector2(800, 760)
+	var full_left := {"move": Vector2.LEFT, "attack": false, "mop_down": false, "interact_pressed": false, "interact_held": false}
+	for i in 1200:
+		t.tick(1.0 / 144.0, full_left)
 	check(t.knight.position.x < t.ROOM_TREASURE.end.x, "%s: gate opens and the knight reaches the Treasure Room" % label)
 	t.knight.position = t.CHEST_POS + Vector2(50, 0)
 	_tick(t, 5, {"interact_held": true})
