@@ -52,6 +52,7 @@ const WORLD := Vector2(1300, 1520)
 const KNIGHT_START := Vector2(930, 1380)
 const SKELETON_HOME := Vector2(960, 690)
 const CHEST_POS := Vector2(105, 760)
+const TRAP_START := Vector2(165, 760)   # where the knight stands when the trap springs
 const LANE_Y := 760.0
 const KILL_X := 900.0
 const BOULDER_LAND := Vector2(175, 760)
@@ -201,7 +202,12 @@ func tick(delta: float, inp: Dictionary) -> void:
 		"knight":
 			_knight_control(delta, inp)
 		"trap":
-			if _timer >= 0.5:
+			# Step round to the right of the chest first, so the chase always
+			# starts with the boulder behind the knight.
+			knight.position = knight.position.move_toward(TRAP_START, 260.0 * delta)
+			knight.walking = knight.position != TRAP_START
+			knight.facing = Vector2.RIGHT if knight.walking else knight.facing
+			if _timer >= 0.5 and knight.position == TRAP_START:
 				_begin_chase()
 		"chase":
 			_chase(delta)

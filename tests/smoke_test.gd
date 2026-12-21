@@ -170,7 +170,9 @@ func test_tutorial(speedy: bool) -> void:
 	for i in 1200:
 		t.tick(1.0 / 144.0, full_left)
 	check(t.knight.position.x < t.ROOM_TREASURE.end.x, "%s: gate opens and the knight reaches the Treasure Room" % label)
-	t.knight.position = t.CHEST_POS + Vector2(50, 0)
+	# The slow run opens the chest from its west side; the knight should
+	# step round to the east before the trap springs.
+	t.knight.position = t.CHEST_POS + (Vector2(50, 0) if speedy else Vector2(-40, 30))
 	_tick(t, 5, {"interact_held": true})
 	check(not t.chest_opened, "%s: chest needs a hold" % label)
 	_tick(t, 40, {"interact_held": true})
@@ -180,6 +182,7 @@ func test_tutorial(speedy: bool) -> void:
 		if t.state != "knight" and t.state != "trap" and t.state != "chase":
 			break
 		_tick(t, 1, {"move": Vector2.LEFT, "interact_pressed": true})
+	check(t.boulder.position.x < t.TRAP_START.x + 20.0 or t.corpse != null, "%s: boulder starts behind the knight" % label)
 	check(t.corpse != null and absf(t.corpse.position.x - t.KILL_X) < 60.0, "%s: boulder catches the knight at the marked spot (x=%d)" % [label, int(t.corpse.position.x) if t.corpse != null else -1])
 	check(t.corpse != null and t.corpse.who == "Sir Testalot", "%s: the body has the hero's name" % label)
 	check(t.puddles.size() >= 8, "%s: blood sprays around the body" % label)
