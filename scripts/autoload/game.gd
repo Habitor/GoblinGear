@@ -35,6 +35,9 @@ const UPGRADES := {
 	"table": {"name": "Folding Table Extension", "cost": 70, "desc": "Display grid grows from 6x4 to 7x5."},
 }
 
+## The name the player typed for their "character" in the intro (the knight
+## the tutorial boulder flattens).
+var hero_name := ""
 var day := 1
 var coin := 0
 var debt := DEBT_TOTAL
@@ -67,6 +70,7 @@ func new_game(seed_value: int = -1) -> void:
 	else:
 		rng.randomize()
 	day = 1
+	hero_name = ""
 	coin = 0
 	debt = DEBT_TOTAL
 	suspicion = 0.0

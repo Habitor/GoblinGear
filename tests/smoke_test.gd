@@ -13,6 +13,8 @@ const MapScript = preload("res://scripts/world/world_map.gd")
 const SewingScript = preload("res://scripts/workshop/sewing_minigame.gd")
 const ItemDB = preload("res://scripts/data/item_db.gd")
 const MainScene = preload("res://scenes/main.tscn")
+const IntroScript = preload("res://scripts/flow/intro_story.gd")
+const TutorialScript = preload("res://scripts/tutorial/tutorial.gd")
 
 const DT := 1.0 / 30.0
 const ALL_COMMON := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs"]
@@ -33,6 +35,9 @@ func _ready() -> void:
 	Game.new_game(42)
 	print("== Main scene and World Map")
 	await test_main_and_map()
+	print("== Tutorial")
+	await test_tutorial(true)
+	await test_tutorial(false)
 	print("== Dungeon generator")
 	test_generator()
 	print("== Dungeon walkability")
@@ -70,7 +75,19 @@ func test_main_and_map() -> void:
 	check(main.current != null, "title screen shows")
 	main.start_game()
 	await get_tree().process_frame
-	check(main.current.get_script() == MapScript, "starting goes to the World Map")
+	check(main.current.get_script() == IntroScript, "starting shows the story card")
+	main.current.submit("Sir Testalot")
+	for i in 80:
+		if main.current.get_script() == TutorialScript:
+			break
+		await get_tree().create_timer(0.1).timeout
+	check(main.current.get_script() == TutorialScript and Game.hero_name == "Sir Testalot", "naming the hero starts the tutorial")
+	main.current.finished.emit({})
+	await get_tree().process_frame
+	check(main.current.get_script() == MapScript, "tutorial leads to the World Map")
+	main.skip_tutorial()
+	await get_tree().process_frame
+	check(main.current.get_script() == MapScript, "Skip tutorial goes straight to the World Map")
 	check(Game.dungeons.size() == 3, "one dungeon of each size")
 	var sizes = Game.dungeons.map(func(dg): return dg.size)
 	check(sizes.has("small") and sizes.has("medium") and sizes.has("large"), "sizes are small, medium, large")
@@ -97,6 +114,148 @@ func test_main_and_map() -> void:
 	main.queue_free()
 	await get_tree().process_frame
 	Game.new_game(42)
+
+
+# --- Tutorial ------------------------------------------------------------------
+
+func _tick(t, n: int, inp: Dictionary = {}) -> void:
+	var full := {"move": Vector2.ZERO, "attack": false, "mop_down": false, "interact_pressed": false, "interact_held": false}
+	full.merge(inp, true)
+	for i in n:
+		t.tick(DT, full)
+
+
+func _tut_tp(t, p: Vector2) -> void:
+	t.player.position = p
+	t.vel = Vector2.ZERO
+	t.stun = 0.0
+
+
+## Plays the whole tutorial. `speedy` cleans everything inside the timer;
+## otherwise the timer runs out with mess left.
+func test_tutorial(speedy: bool) -> void:
+	Game.new_game(7)
+	var label := "fast" if speedy else "slow"
+	var t = TutorialScript.new()
+	t.setup_tutorial("Sir Testalot")
+	add_child(t)
+	await get_tree().process_frame
+	check(t.state == "knight" and not t.player.visible, "%s: starts as the knight" % label)
+	# Walk north out of the Entrance Hall into the Guard Room.
+	_tick(t, 120, {"move": Vector2.UP})
+	check(t.knight.position.y < t.ROOM_GUARD.end.y, "%s: knight walks into the Guard Room (%s)" % [label, str(t.knight.position)])
+	# The portcullis keeps the knight out of the treasure hall for now.
+	t.knight.position = Vector2(780, 760)
+	_tick(t, 30, {"move": Vector2.LEFT})
+	check(t.knight.position.x >= t.ROOM_GUARD.position.x, "%s: portcullis is shut while the skeleton stands" % label)
+	# Fight the skeleton: three hits.
+	t.knight.position = t.skeleton.position + Vector2(0, 40)
+	t.knight.facing = Vector2.UP
+	var hits := 0
+	for i in 10:
+		if not t.skeleton.alive:
+			break
+		_tick(t, 1, {"attack": true})
+		hits += 1
+		_tick(t, 15)
+	check(not t.skeleton.alive and hits == 3, "%s: skeleton falls in 3 hits" % label)
+	_tick(t, 60)
+	check(t.knight.flash >= 0.0, "%s: knight survives the skeleton" % label)
+	# Over to the chest.
+	t.knight.position = Vector2(700, 760)
+	_tick(t, 200, {"move": Vector2.LEFT})
+	check(t.knight.position.x < t.ROOM_TREASURE.end.x, "%s: gate opens and the knight reaches the Treasure Room" % label)
+	t.knight.position = t.CHEST_POS + Vector2(50, 0)
+	_tick(t, 5, {"interact_held": true})
+	check(not t.chest_opened, "%s: chest needs a hold" % label)
+	_tick(t, 40, {"interact_held": true})
+	check(t.chest_opened and t.state in ["trap", "chase"], "%s: holding E opens the chest and springs the trap" % label)
+	# Hands off: the boulder chases the knight down.
+	for i in 600:
+		if t.state != "knight" and t.state != "trap" and t.state != "chase":
+			break
+		_tick(t, 1, {"move": Vector2.LEFT, "interact_pressed": true})
+	check(t.corpse != null and absf(t.corpse.position.x - t.KILL_X) < 60.0, "%s: boulder catches the knight at the marked spot (x=%d)" % [label, int(t.corpse.position.x) if t.corpse != null else -1])
+	check(t.corpse != null and t.corpse.who == "Sir Testalot", "%s: the body has the hero's name" % label)
+	check(t.puddles.size() >= 8, "%s: blood sprays around the body" % label)
+	for i in 600:
+		if t.dialog != null:
+			break
+		_tick(t, 1)
+	check(t.revealed and t.player.visible and t.boulder.position.x >= t.BOULDER_STOP_X - 1.0, "%s: boulder stops, secret door reveals the goblin" % label)
+	check(t.dialog != null and t.state == "goblin_enter", "%s: Braggus speaks" % label)
+	t.advance_dialog()
+	check(t.dialog != null, "%s: Braggus has a second line" % label)
+	t.advance_dialog()
+	_tick(t, 1)
+	check(t.dialog == null and t.state == "dispose", "%s: then it's the goblin's turn" % label)
+	# Carry the body to the pit.
+	_tut_tp(t, t.corpse.position + Vector2(0, -20))
+	_tick(t, 1, {"interact_pressed": true})
+	check(t.carry == t.corpse, "%s: goblin picks up the body" % label)
+	_tut_tp(t, t.PIT_POS + Vector2(0, 50))
+	_tick(t, 1, {"interact_pressed": true})
+	check(t.corpse.disposed and t.dialog != null, "%s: body goes down the pit and Braggus chimes in" % label)
+	t.advance_dialog()
+	_tick(t, 1)
+	check(t.state == "clean", "%s: free cleaning, no timer yet" % label)
+	# Mop one puddle, then wash the mop.
+	var pd = null
+	for p in t.puddles:
+		if p.is_puddle():
+			pd = p
+			break
+	_tut_tp(t, pd.position - Vector2(16, 0))
+	t.player.facing = Vector2.RIGHT
+	_tick(t, 20, {"mop_down": true})
+	check(t.mop_filth > 0.0 and t.state == "clean", "%s: mopping dirties the mop" % label)
+	var bucket = null
+	for f in t.features:
+		if is_instance_valid(f) and f.get_script() == t.BucketScript:
+			bucket = f
+	_tut_tp(t, bucket.position - Vector2(16, 0))
+	t.player.facing = Vector2.RIGHT
+	for i in 120:
+		if t.dialog != null:
+			break
+		_tick(t, 1, {"mop_down": true})
+	check(t.dialog != null and t.mop_filth <= 0.0, "%s: washing the mop makes Braggus start the clock" % label)
+	t.advance_dialog()
+	_tick(t, 1)
+	check(t.state == "timed" and t.time_left <= t.TIMER and t._hud_time.visible, "%s: 60 second timer shows" % label)
+	var coin_before: int = Game.coin
+	if speedy:
+		for guard in 4000:
+			if t.ended:
+				break
+			if t.mop_filth >= t.MOP_MAX - 1.0:
+				_tut_tp(t, bucket.position - Vector2(16, 0))
+				t.player.facing = Vector2.RIGHT
+				_tick(t, 2, {"mop_down": true})
+				continue
+			var target = null
+			for p in t.puddles:
+				if is_instance_valid(p) and p.remaining() > 0.0:
+					target = p
+					break
+			if target == null:
+				_tick(t, 1)
+				continue
+			_tut_tp(t, target.position - Vector2(16, 0))
+			t.player.facing = Vector2.RIGHT
+			t.time_left = t.TIMER
+			_tick(t, 2, {"mop_down": true})
+	else:
+		_tick(t, int(t.TIMER / DT) + 5)
+	check(t.ended and t.dialog != null, "%s: Braggus has a parting line" % label)
+	check(t.success == speedy, "%s: outcome is %s" % [label, "in time" if speedy else "out of time"])
+	t.advance_dialog()
+	_tick(t, 1)
+	check(t.state == "results", "%s: results screen shows" % label)
+	check(Game.coin - coin_before == (15 if speedy else 10), "%s: pays %d coin (got %d)" % [label, 15 if speedy else 10, Game.coin - coin_before])
+	check(Game.inventory.size() == 3, "%s: the knight's gear goes to the inventory" % label)
+	t.queue_free()
+	await get_tree().process_frame
 
 
 # --- Generator -----------------------------------------------------------------

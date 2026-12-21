@@ -11,6 +11,16 @@ Design notes live in Notion: [Goblin Gear](https://app.notion.com/p/Goblin-Gear-
 
 All art is placeholder shapes drawn in code, so there are no assets to import.
 
+## Tutorial
+
+A new game opens with the story card: you name your "character" (a humble hedge knight), then play them through a small dungeon. Walk in (WASD), beat the skeleton (three clicks; it swings back but can't hurt you), then hold E on the treasure chest. Click. Rumble. Boulder. Splat.
+
+A secret door opens, the goblin steps out, and Braggus the Gremlin King talks you through the job: drag the knight's body to the Bottomless Pit (a dotted line shows the way), then mop up. Once you've mopped some blood and washed the mop in the Maintenance Room bucket, Braggus starts a 60 second timer. Pay is 10 coin, plus 5 if the dungeon is spotless before the timer runs out. Then it's on to the World Map. The knight's gear goes into your inventory.
+
+The title screen has a **Skip tutorial** button for testing; it goes straight to the World Map.
+
+Sounds (rumble, click, splat, clang) are placeholders synthesised in code (`scripts/audio/sfx.gd`).
+
 ## How a run works
 
 The **World Map** is the hub. You owe **Overlord Grimbald the Moderately Terrible 600 coin by day 14**.
@@ -61,7 +71,9 @@ scripts/dungeon/            Cleaning phase: generator, runtime, goblin
 scripts/dungeon/features/   One script per dungeon feature (puddles, traps, monsters, ...)
 scripts/workshop/           Repair list and the sewing minigame
 scripts/market/             Stall grid, sales and the upgrade shop
-scripts/flow/               Title and end screens
+scripts/flow/               Title, story/name card and end screens
+scripts/tutorial/           The tutorial dungeon and Braggus's dialog box
+scripts/audio/sfx.gd        Placeholder sound effects made in code
 tests/smoke_test.tscn       Headless test that plays a full day
 tests/screenshots.tscn      Renders each screen to PNG (needs a display)
 ```
@@ -73,11 +85,13 @@ godot --headless --path . --import
 godot --headless --path . res://tests/smoke_test.tscn
 ```
 
-The smoke test checks 450 generated layouts against the size, feature and private-room rules, checks every room is reachable, exercises each trap and feature, and runs a bot that cleans dungeons of every size to spotless with every feature turned on. It also runs the World Map flow, Workshop and Market. It prints `RESULT: PASS` and exits with code 0.
+The smoke test checks 450 generated layouts against the size, feature and private-room rules, checks every room is reachable, exercises each trap and feature, and runs a bot that cleans dungeons of every size to spotless with every feature turned on. It also plays the tutorial twice (finishing in time and running out of time) and runs the World Map flow, Workshop and Market. It prints `RESULT: PASS` and exits with code 0.
 
 ## Screenshots
 
 | | |
 | --- | --- |
 | ![World Map](docs/screenshots/world_map.png) | ![Dungeon intro](docs/screenshots/dungeon_intro.png) |
+| ![Tutorial name](docs/screenshots/tutorial_name.png) | ![Boulder](docs/screenshots/tutorial_boulder.png) |
+| ![Braggus](docs/screenshots/tutorial_braggus.png) | ![Path to the pit](docs/screenshots/tutorial_pit_path.png) |
 | ![Medium dungeon](docs/screenshots/dungeon_medium.png) | ![Large dungeon](docs/screenshots/dungeon_large.png) |

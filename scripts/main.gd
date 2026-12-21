@@ -3,6 +3,7 @@ extends Node
 ##   Map -> Dungeon -> Workshop -> Map
 ##   Map -> Market -> Map
 ##   Map -> Workshop -> Map
+## A new game opens with the story card and the tutorial, then the World Map.
 
 const TitleScript = preload("res://scripts/flow/title_screen.gd")
 const MapScript = preload("res://scripts/world/world_map.gd")
@@ -10,6 +11,8 @@ const DungeonScript = preload("res://scripts/dungeon/dungeon.gd")
 const WorkshopScript = preload("res://scripts/workshop/workshop.gd")
 const MarketScript = preload("res://scripts/market/market.gd")
 const EndScript = preload("res://scripts/flow/end_screen.gd")
+const IntroScript = preload("res://scripts/flow/intro_story.gd")
+const TutorialScript = preload("res://scripts/tutorial/tutorial.gd")
 
 var current: Node
 
@@ -28,10 +31,27 @@ func _swap(node: Node) -> void:
 func show_title() -> void:
 	var t := TitleScript.new()
 	t.start_pressed.connect(start_game)
+	t.skip_tutorial_pressed.connect(skip_tutorial)
 	_swap(t)
 
 
 func start_game() -> void:
+	Game.new_game()
+	var intro := IntroScript.new()
+	intro.finished.connect(start_tutorial)
+	_swap(intro)
+
+
+func start_tutorial(hero_name: String) -> void:
+	Game.hero_name = hero_name
+	var t := TutorialScript.new()
+	t.setup_tutorial(hero_name)
+	t.finished.connect(func(_result): show_map())
+	_swap(t)
+
+
+## Testing shortcut: straight to the World Map. Remove once the tutorial settles.
+func skip_tutorial() -> void:
 	Game.new_game()
 	show_map()
 
