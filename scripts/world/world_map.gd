@@ -3,11 +3,13 @@ extends Control
 ##   Dungeons  - take a cleaning job (uses the day), then go to the Workshop.
 ##   Market    - work the stall (uses the day).
 ##   Workshop  - repair, sabotage and scrap gear (free).
+##   Custom    - practice in a dungeon with hand-picked features (free).
 ##   Wait      - let a day pass.
 
 signal dungeon_chosen(dungeon: Dictionary)
 signal market_chosen
 signal workshop_chosen
+signal custom_chosen
 
 const UI = preload("res://scripts/ui/ui.gd")
 const Gen = preload("res://scripts/dungeon/dungeon_generator.gd")
@@ -15,12 +17,18 @@ const Gen = preload("res://scripts/dungeon/dungeon_generator.gd")
 const MAP_RECT := Rect2(20, 70, 860, 630)
 const WORKSHOP_POS := Vector2(150, 470)
 const MARKET_POS := Vector2(300, 220)
+const CUSTOM_POS := Vector2(330, 590)
 const DUNGEON_POS := {"small": Vector2(520, 560), "medium": Vector2(620, 250), "large": Vector2(790, 470)}
 
-var selected := ""  # "", "workshop", "market" or "dungeon:<id>"
+var selected := ""  # "", "workshop", "market", "custom" or "dungeon:<id>"
 
 var _status: Label
 var _panel: VBoxContainer
+# Custom dungeon panel
+var _rooms_label: Label
+var _custom_summary: Label
+var _custom_start: Button
+var _checks := {}  # feature id -> CheckBox
 
 
 func _ready() -> void:
@@ -36,6 +44,7 @@ func _ready() -> void:
 	# Clickable locations
 	_location_button("Your Workshop", WORKSHOP_POS, "workshop")
 	_location_button(Game.MARKET_NAME, MARKET_POS, "market")
+	_location_button("Custom Dungeon", CUSTOM_POS, "custom")
 	for dg in Game.dungeons:
 		_location_button(dg.name, DUNGEON_POS[dg.size], "dungeon:%d" % dg.id)
 
@@ -72,6 +81,8 @@ func refresh() -> void:
 		_workshop_panel()
 	elif selected == "market":
 		_market_panel()
+	elif selected == "custom":
+		_custom_panel()
 	elif selected.begins_with("dungeon:"):
 		_dungeon_panel(Game.dungeons[int(selected.split(":")[1])])
 	else:
@@ -110,6 +121,103 @@ func _dungeon_panel(dg: Dictionary) -> void:
 	else:
 		_panel.add_child(UI.label("Freshly cleaned. Adventurers will have messed it up again by day %d." % dg.available_day, 15, UI.DANGER, true))
 	_panel.add_child(UI.button("Back", func(): select(""), 15))
+
+
+# --- Custom dungeon --------------------------------------------------------------
+
+func _custom_panel() -> void:
+	_panel.add_child(UI.label("Custom Dungeon", 22, UI.GOLD))
+	_panel.add_child(UI.label("Practice only: no day used, no pay, no gear.", 14, UI.MUTED, true))
+	var row := UI.hbox(8)
+	_rooms_label = UI.label("", 16)
+	_rooms_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(_rooms_label)
+	row.add_child(UI.button("All on", func(): set_all_custom(true), 13))
+	row.add_child(UI.button("All off", func(): set_all_custom(false), 13))
+	_panel.add_child(row)
+	var slider := HSlider.new()
+	slider.min_value = Gen.CUSTOM_MIN_PUBLIC
+	slider.max_value = Gen.CUSTOM_MAX_PUBLIC
+	slider.step = 1
+	slider.value = Game.custom_dungeon.public_rooms
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.custom_minimum_size.y = 20
+	slider.value_changed.connect(set_custom_rooms)
+	_panel.add_child(slider)
+
+	_checks.clear()
+	_feature_checks("Basic features", Gen.BASIC_FEATURES)
+	_feature_checks("Advanced features", Gen.FEATURES)
+
+	_custom_summary = UI.label("", 14, UI.MUTED, true)
+	_panel.add_child(_custom_summary)
+	var go := UI.hbox(8)
+	_custom_start = UI.button("Enter the dungeon", func(): custom_chosen.emit(), 18)
+	go.add_child(_custom_start)
+	go.add_child(UI.button("Back", func(): select(""), 15))
+	_panel.add_child(go)
+	_update_custom()
+
+
+func _feature_checks(title: String, group: Dictionary) -> void:
+	_panel.add_child(UI.label(title, 15, UI.ACCENT))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", -4)
+	_panel.add_child(grid)
+	for id in group:
+		var c := CheckBox.new()
+		c.text = group[id].name
+		c.tooltip_text = group[id].desc
+		c.add_theme_font_size_override("font_size", 14)
+		c.add_theme_color_override("checkbox_unchecked_color", Color(5, 5, 5))
+		c.focus_mode = Control.FOCUS_NONE
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.button_pressed = Game.custom_dungeon.features.has(id)
+		c.toggled.connect(func(on): set_custom_feature(id, on))
+		grid.add_child(c)
+		_checks[id] = c
+
+
+func set_custom_rooms(n: float) -> void:
+	Game.custom_dungeon.public_rooms = int(n)
+	_update_custom()
+
+
+func set_custom_feature(id: String, on: bool) -> void:
+	var picked: Array = Game.custom_dungeon.features
+	picked.erase(id)
+	if on:
+		# There's only one Disposal Room, so its variants swap out each other.
+		if Gen.DISPOSAL_VARIANTS.has(id):
+			for v in Gen.DISPOSAL_VARIANTS:
+				picked.erase(v)
+		picked.append(id)
+	_update_custom()
+
+
+func set_all_custom(on: bool) -> void:
+	Game.custom_dungeon.features = []
+	if on:
+		for id in Gen.BASIC_FEATURES.keys() + Gen.FEATURES.keys():
+			set_custom_feature(id, true)
+	_update_custom()
+
+
+func _update_custom() -> void:
+	var picked: Array = Game.custom_dungeon.features
+	var n: int = Game.custom_dungeon.public_rooms
+	for id in _checks:
+		_checks[id].set_pressed_no_signal(picked.has(id))
+	_rooms_label.text = "Public rooms: %d" % n
+	var messy := picked.any(func(id): return not Gen.NO_MESS_ALONE.has(id))
+	_custom_start.disabled = not messy
+	if messy:
+		var privates := Gen.private_rooms_for(picked).size()
+		_custom_summary.text = "Plus %d private rooms. Time limit: %d seconds." % [privates, int(Gen.custom_time(n, picked))]
+	else:
+		_custom_summary.text = "Nothing to clean yet. Switch on something that makes a mess."
 
 
 func _market_panel() -> void:
@@ -151,12 +259,13 @@ func _draw() -> void:
 	# Roads
 	var road := Color(0.55, 0.42, 0.28)
 	draw_line(WORKSHOP_POS, MARKET_POS, road, 6)
+	draw_line(WORKSHOP_POS, CUSTOM_POS, road, 6)
 	for dg in Game.dungeons:
 		draw_line(WORKSHOP_POS, DUNGEON_POS[dg.size], road, 6)
 	draw_line(DUNGEON_POS.small, DUNGEON_POS.large, road, 4)
 	draw_line(DUNGEON_POS.medium, DUNGEON_POS.large, road, 4)
 	# Some scenery
-	for p in [Vector2(80, 150), Vector2(130, 130), Vector2(450, 400), Vector2(720, 130), Vector2(760, 620), Vector2(400, 640)]:
+	for p in [Vector2(80, 150), Vector2(130, 130), Vector2(450, 400), Vector2(720, 130), Vector2(760, 620), Vector2(230, 660)]:
 		draw_colored_polygon(PackedVector2Array([p + Vector2(-14, 12), p + Vector2(0, -18), p + Vector2(14, 12)]), Color(0.3, 0.45, 0.25))
 	# Workshop: a cave
 	draw_circle(WORKSHOP_POS, 34, Color(0.4, 0.36, 0.32))
@@ -180,10 +289,21 @@ func _draw() -> void:
 		if not open:
 			tag += " (cleaned)"
 		draw_string(font, p + Vector2(-60, -50 * scale), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color(0.2, 0.12, 0.08))
+	# Custom dungeon: a blueprint
+	var bp := Rect2(CUSTOM_POS - Vector2(36, 28), Vector2(72, 56))
+	draw_rect(bp, Color(0.2, 0.36, 0.6))
+	draw_rect(bp, Color(0.85, 0.92, 1.0), false, 2)
+	for wall in [Rect2(-28, -20, 22, 16), Rect2(4, -20, 24, 16), Rect2(-12, 6, 24, 14)]:
+		draw_rect(Rect2(CUSTOM_POS + wall.position, wall.size), Color(0.85, 0.92, 1.0), false, 1.5)
+	draw_line(CUSTOM_POS + Vector2(-6, -12), CUSTOM_POS + Vector2(4, -12), Color(0.85, 0.92, 1.0), 1.5)
+	draw_line(CUSTOM_POS + Vector2(-8, -4), CUSTOM_POS + Vector2(-8, 6), Color(0.85, 0.92, 1.0), 1.5)
+	draw_string(font, CUSTOM_POS + Vector2(-60, -35), "Custom", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color(0.2, 0.12, 0.08))
 	if selected != "":
 		var at := WORKSHOP_POS
 		if selected == "market":
 			at = MARKET_POS
+		elif selected == "custom":
+			at = CUSTOM_POS
 		elif selected.begins_with("dungeon:"):
 			at = DUNGEON_POS[Game.dungeons[int(selected.split(":")[1])].size]
 		draw_arc(at, 52, 0, TAU, 40, Color(1, 0.85, 0.3), 3)

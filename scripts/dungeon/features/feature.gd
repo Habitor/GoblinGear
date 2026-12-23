@@ -67,6 +67,11 @@ func on_creature_moved(_creature, _from: Vector2, _to: Vector2) -> void:
 	pass
 
 
+## Called whenever a loose object (a rolling head, pushed furniture) moves.
+func on_object_moved(_p: Vector2, _radius: float) -> void:
+	pass
+
+
 ## Return true to stop a monster walking into this spot (pits).
 func blocks_monster(_p: Vector2) -> bool:
 	return false

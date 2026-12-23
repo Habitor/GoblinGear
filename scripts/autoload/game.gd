@@ -55,6 +55,9 @@ var ledger := {}
 ## One dungeon of each size on the World Map:
 ## {id, name, overlord, mob, size, available_day, cleans}
 var dungeons: Array = []
+## The World Map's custom dungeon: number of public rooms and which features
+## (ids from dungeon_generator.gd) are switched on. Kept between games.
+var custom_dungeon := {"public_rooms": 5, "features": ["blood", "footprints", "corpses", "broken_gear"]}
 var rng := RandomNumberGenerator.new()
 var _uid := 0
 

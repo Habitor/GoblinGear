@@ -8,16 +8,20 @@ extends RefCounted
 ## are Mobs. Advanced features are re-rolled on every clean for now.
 
 const SIZES := {
-	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "max_rare": 1, "time": 180.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
-	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "max_rare": 1, "time": 300.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
-	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "max_rare": 2, "time": 480.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
+	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "time": 180.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
+	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "time": 300.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
+	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "time": 480.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
 }
 
-const COMMON := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs"]
-const RARE := ["reanimator", "gluttony_demon", "animated_armor", "spilled_treasure"]
-## Chance that any one advanced-feature pick is rare (while the cap allows).
-const RARE_CHANCE := 0.3
+## Found in every dungeon (a custom dungeon can switch them off).
+const BASIC_FEATURES := {
+	"blood": {"name": "Blood Stains", "tag": "Puddle", "desc": "Mop them up."},
+	"footprints": {"name": "Footprints", "tag": "", "desc": "A quick scrub."},
+	"corpses": {"name": "Corpses", "tag": "", "desc": "Drag them to the Disposal Room."},
+	"broken_gear": {"name": "Broken Gear", "tag": "", "desc": "Walk over it to collect it."},
+}
 
+## Advanced features, all equally likely to be rolled.
 const FEATURES := {
 	"tripwires": {"name": "Tripwires", "tag": "Trap", "desc": "Restring wire between two posts. Fresh wire is in the Trap Room."},
 	"runes": {"name": "Runes", "tag": "Trap", "desc": "Redraw smudged runes with ritual chalk from the Trap Room. Don't step on them."},
@@ -30,7 +34,24 @@ const FEATURES := {
 	"gluttony_demon": {"name": "Gluttony Demon", "tag": "Disposal", "desc": "Eats the bodies. Sprays blood all over the Disposal Room while it does."},
 	"animated_armor": {"name": "Animated Armor", "tag": "", "desc": "Find the scattered armor pieces and put the suit back on its stand."},
 	"spilled_treasure": {"name": "Spilled Treasure", "tag": "", "desc": "Grab the sack from the Maintenance Room, scoop up the gold, refill the chest."},
+	"breakable_pots": {"name": "Breakable Pots", "tag": "", "desc": "Anything that touches a pot smashes it, and the dark goo inside needs mopping."},
+	"head_golf": {"name": "Head Golf", "tag": "", "desc": "Hold click next to the head to charge, let go to putt it into the Disposal Room."},
+	"rats": {"name": "Rats", "tag": "Monster", "desc": "Set down cages from the Maintenance Room, herd the rats in, bring them back."},
+	"furniture": {"name": "Furniture", "tag": "", "desc": "Hold E to set it upright, then push it back onto its outline."},
+	"flamethrowers": {"name": "Flamethrowers", "tag": "Trap", "desc": "Time your way through the flames and pull the lever. Mind the pressure plate."},
+	"sentient_mold": {"name": "Sentient Mold", "tag": "Puddle", "desc": "Keeps spreading until every last bit is mopped up."},
+	"unbound_spirits": {"name": "Unbound Spirits", "tag": "Monster", "desc": "Find the totem of the same color, then chase the spirit down and press E."},
 }
+
+## There's only one Disposal Room, so only one of these at a time.
+const DISPOSAL_VARIANTS := ["reanimator", "gluttony_demon"]
+## Features that leave nothing to clean when they're the only ones switched on.
+const NO_MESS_ALONE := ["broken_gear", "reanimator", "gluttony_demon"]
+
+const CUSTOM_MIN_PUBLIC := 2
+const CUSTOM_MAX_PUBLIC := 14
+## Extra seconds for each advanced feature beyond what the size normally has.
+const CUSTOM_EXTRA_TIME := 30.0
 
 const TRAP_ROOM_FEATURES := ["tripwires", "runes", "sleep_darts"]
 
@@ -59,31 +80,16 @@ const DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 static func roll_features(size_id: String, rng: RandomNumberGenerator) -> Array:
 	var s: Dictionary = SIZES[size_id]
 	var count := rng.randi_range(s.advanced[0], s.advanced[1])
-	var common: Array = COMMON.duplicate()
-	var rare: Array = RARE.duplicate()
+	var pool: Array = FEATURES.keys()
 	var picked: Array = []
-	var rare_count := 0
 	while picked.size() < count:
-		var take_rare: bool = rare_count < s.max_rare and not rare.is_empty() and rng.randf() < RARE_CHANCE
-		if take_rare:
-			var f: String = rare[rng.randi_range(0, rare.size() - 1)]
-			rare.erase(f)
-			# Only one Disposal Room, so only one disposal variant.
-			if f == "reanimator":
-				rare.erase("gluttony_demon")
-			elif f == "gluttony_demon":
-				rare.erase("reanimator")
-			picked.append(f)
-			rare_count += 1
-		elif not common.is_empty():
-			var f: String = common[rng.randi_range(0, common.size() - 1)]
-			common.erase(f)
-			picked.append(f)
+		var f: String = pool[rng.randi_range(0, pool.size() - 1)]
+		pool.erase(f)
+		if DISPOSAL_VARIANTS.has(f):
+			for v in DISPOSAL_VARIANTS:
+				pool.erase(v)
+		picked.append(f)
 	return picked
-
-
-static func is_rare(feature: String) -> bool:
-	return RARE.has(feature)
 
 
 static func private_rooms_for(features: Array) -> Array:
@@ -97,15 +103,45 @@ static func private_rooms_for(features: Array) -> Array:
 	return out
 
 
-## Returns {size, rooms, corridors, edges, features, disposal_type, world_size,
-## entrance, time, pay}. Pass `forced_features` to skip the roll (tests).
+## Returns {size, rooms, corridors, edges, features, basics, disposal_type,
+## world_size, entrance, time, pay}. Pass `forced_features` to skip the roll
+## (tests).
 static func generate(size_id: String, rng: RandomNumberGenerator, forced_features: Array = []) -> Dictionary:
 	var s: Dictionary = SIZES[size_id]
 	var features: Array = forced_features.duplicate() if not forced_features.is_empty() else roll_features(size_id, rng)
-	var privates := private_rooms_for(features)
 	var n_rooms := rng.randi_range(s.rooms[0], s.rooms[1])
 	# Keep at least three public rooms to make a mess in.
-	n_rooms = clampi(maxi(n_rooms, privates.size() + 3), s.rooms[0], s.rooms[1])
+	n_rooms = clampi(maxi(n_rooms, private_rooms_for(features).size() + 3), s.rooms[0], s.rooms[1])
+	return _build(size_id, rng, features, BASIC_FEATURES.keys(), n_rooms)
+
+
+## A dungeon with exactly `public_rooms` public rooms and exactly the
+## `enabled` features (basic and advanced). Private rooms come on top.
+static func generate_custom(public_rooms: int, enabled: Array, rng: RandomNumberGenerator) -> Dictionary:
+	var size_id := size_for_public_rooms(public_rooms)
+	var features: Array = FEATURES.keys().filter(func(f): return enabled.has(f))
+	var basics: Array = BASIC_FEATURES.keys().filter(func(f): return enabled.has(f))
+	var out := _build(size_id, rng, features, basics, public_rooms + private_rooms_for(features).size())
+	out.time = custom_time(public_rooms, enabled)
+	return out
+
+
+## Which size's time limit and feature counts a custom dungeon borrows.
+static func size_for_public_rooms(n: int) -> String:
+	if n <= 4:
+		return "small"
+	return "medium" if n <= 9 else "large"
+
+
+static func custom_time(public_rooms: int, enabled: Array) -> float:
+	var s: Dictionary = SIZES[size_for_public_rooms(public_rooms)]
+	var n := FEATURES.keys().filter(func(f): return enabled.has(f)).size()
+	return s.time + maxi(0, n - s.advanced[1]) * CUSTOM_EXTRA_TIME
+
+
+static func _build(size_id: String, rng: RandomNumberGenerator, features: Array, basics: Array, n_rooms: int) -> Dictionary:
+	var s: Dictionary = SIZES[size_id]
+	var privates := private_rooms_for(features)
 	var grid: Vector2i = s.grid
 
 	# Grow a random tree over the grid.
@@ -200,6 +236,7 @@ static func generate(size_id: String, rng: RandomNumberGenerator, forced_feature
 		"corridors": corridors,
 		"edges": edges,
 		"features": features,
+		"basics": basics,
 		"disposal_type": disposal_type,
 		"world_size": world,
 		"entrance": 0,

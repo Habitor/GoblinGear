@@ -17,7 +17,8 @@ const IntroScript = preload("res://scripts/flow/intro_story.gd")
 const TutorialScript = preload("res://scripts/tutorial/tutorial.gd")
 
 const DT := 1.0 / 30.0
-const ALL_COMMON := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs"]
+const CORE := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs", "animated_armor", "spilled_treasure"]
+const EXTRA := ["breakable_pots", "head_golf", "rats", "furniture", "flamethrowers", "sentient_mold", "unbound_spirits"]
 
 var failures = 0
 
@@ -44,14 +45,20 @@ func _ready() -> void:
 	await test_walkable()
 	print("== Feature mechanics")
 	await test_mechanics()
+	await test_new_features()
+	print("== Rat herding and head golf, played by simple bots")
+	await test_rat_herding()
+	await test_golf_course()
+	print("== Custom dungeon")
+	await test_custom()
 	print("== Slime trail and mop filth")
 	await test_slime_trail()
 	print("== Bot cleans every size with every feature")
 	for size in ["small", "medium", "large"]:
-		await bot_clean(size, ALL_COMMON + ["animated_armor", "spilled_treasure", "reanimator"], 11)
-	await bot_clean("medium", ALL_COMMON + ["gluttony_demon"], 12)
+		await bot_clean(size, CORE + EXTRA + ["reanimator"], 11)
+	await bot_clean("medium", CORE + ["gluttony_demon"], 12)
 	print("== Random cleans (normal rolls)")
-	for i in 6:
+	for i in 9:
 		await bot_clean(["small", "medium", "large"][i % 3], [], 100 + i)
 	print("== Workshop")
 	await test_workshop()
@@ -280,15 +287,12 @@ func test_generator() -> void:
 			var f: Array = L.features
 			for x in f:
 				seen[x] = true
-			var rare = f.filter(func(x): return Gen.is_rare(x)).size()
 			var kinds = L.rooms.map(func(r): return r.kind)
 			var problems = []
 			if L.rooms.size() < s.rooms[0] or L.rooms.size() > s.rooms[1]:
 				problems.append("room count %d" % L.rooms.size())
 			if f.size() < s.advanced[0] or f.size() > s.advanced[1]:
 				problems.append("feature count %d" % f.size())
-			if rare > s.max_rare:
-				problems.append("too many rare %d" % rare)
 			if f.has("reanimator") and f.has("gluttony_demon"):
 				problems.append("two disposal variants")
 			for k in ["maintenance", "disposal", "trap", "barracks"]:
@@ -312,8 +316,8 @@ func test_generator() -> void:
 	check(bad.is_empty(), "450 layouts obey the size/feature/private-room rules")
 	for b in bad.slice(0, 5):
 		print("    ", b)
-	var missing = (Gen.COMMON + Gen.RARE).filter(func(x): return not seen.has(x))
-	check(missing.is_empty(), "every common and rare feature shows up across rolls %s" % str(missing))
+	var missing = Gen.FEATURES.keys().filter(func(x): return not seen.has(x))
+	check(missing.is_empty(), "every advanced feature shows up across rolls %s" % str(missing))
 
 
 func _graph_connected(L: Dictionary) -> bool:
@@ -399,7 +403,7 @@ func _walk(d, from: Vector2, to: Vector2) -> void:
 
 
 func test_mechanics() -> void:
-	var d = await _make_dungeon("large", 7, ALL_COMMON + ["animated_armor", "spilled_treasure"])
+	var d = await _make_dungeon("large", 7, CORE)
 	var start_clean: float = d.cleanliness()
 	check(start_clean < 0.05, "starts dirty (%.2f)" % start_clean)
 
@@ -575,6 +579,312 @@ func test_mechanics() -> void:
 		await get_tree().process_frame
 
 
+## Drop everything and stand still somewhere, with time to spare.
+func _calm(d) -> void:
+	d.time_left = 100000.0
+	for m in d.monsters:
+		m.sleep = 100000.0
+
+
+func _steps(d, n: int, mop := false, press := false, hold := false) -> void:
+	for i in n:
+		d.step(DT, Vector2.ZERO, mop, press and i == 0, false, hold)
+
+
+func test_new_features() -> void:
+	# Pots
+	var d = await _make_dungeon("medium", 21, ["breakable_pots", "slimes"])
+	_calm(d)
+	var pot = _first(d, "pot.gd")
+	var goo = func(): return d.puddles.filter(func(p): return p.kind == "goo").size()
+	var n0: int = goo.call()
+	check(n0 > 0, "some pots are already smashed")
+	_walk(d, pot.position + Vector2(40, 0), pot.position + Vector2(18, 0))
+	check(goo.call() == n0 + 1 and not d.features.has(pot), "walking into a pot leaves goo")
+	pot = _first(d, "pot.gd")
+	var slime = d.monsters[0]
+	slime.home = Rect2()
+	slime.position = pot.position + Vector2(30, 0)
+	d.move_creature(slime, Vector2(-15, 0), 1.0)
+	check(goo.call() == n0 + 2, "monsters break pots too")
+	pot = _first(d, "pot.gd")
+	d.object_moved(pot.position, 9.0)
+	check(goo.call() == n0 + 3, "so do rolling objects")
+	d.queue_free()
+	await get_tree().process_frame
+
+	# Flamethrowers
+	d = await _make_dungeon("medium", 22, ["flamethrowers"])
+	_calm(d)
+	var fl = _first(d, "flamethrower.gd")
+	var states := {}
+	var both_off := false
+	for i in 90:
+		states[[fl.is_lit(0), fl.is_lit(1)]] = true
+		both_off = both_off or not (fl.is_lit(0) or fl.is_lit(1))
+		_steps(d, 1)
+	check(states.size() >= 3 and both_off, "flames cycle on and off")
+	while not fl.is_lit(0):
+		_steps(d, 1)
+	_tp(d, fl.curtain_rect(0).get_center())
+	_steps(d, 1)
+	check(d.stun > 0.0 and d.stun_kind == "fire" and not fl.curtain_rect(0).has_point(d.player.position), "flames burn and shove the goblin out")
+	_tp(d, fl.position)
+	d._interact()
+	check(fl.remaining() == 0.0 and not fl.is_lit(0), "the lever shuts them off")
+	_walk(d, fl.plate + Vector2(0, 40), fl.plate)
+	check(fl.burning, "the pressure plate starts them again")
+	d.queue_free()
+	await get_tree().process_frame
+
+	# Furniture: lift, push onto the outline, pull out of a corner
+	d = await _make_dungeon("medium", 23, ["furniture"])
+	_calm(d)
+	var fu = _first(d, "furniture.gd")
+	_tp(d, fu.position + Vector2(20, 0))
+	_steps(d, 40, false, false, true)
+	check(fu.upright and fu.remaining() == 0.5, "holding E sets furniture upright")
+	fu.position = fu.target + Vector2(60, 0)
+	_tp(d, fu.position + Vector2(32, 0))
+	for i in 60:
+		if fu.placed:
+			break
+		d.step(DT, Vector2.LEFT, false, false, false, false)
+	check(fu.placed and fu.remaining() == 0.0, "pushing it onto its outline puts it back")
+	var stuck = _first(d, "furniture.gd", func(f): return not f.placed)
+	stuck.upright = true
+	stuck.position = stuck.home.position + Vector2(17, 17)
+	_tp(d, stuck.position + Vector2(30, 0))
+	for i in 20:
+		d.step(DT, Vector2.RIGHT, false, false, false, true)
+	check(stuck.position.x > stuck.home.position.x + 60, "holding E pulls it out of a corner")
+	d.queue_free()
+	await get_tree().process_frame
+
+	# Mold
+	d = await _make_dungeon("small", 24, ["sentient_mold"])
+	_calm(d)
+	var mold = func(): return d.puddles.filter(func(p): return p.kind == "mold")
+	var m0: int = mold.call().size()
+	_steps(d, int(30.0 / DT))
+	check(mold.call().size() > m0 + 5, "mold spreads (%d -> %d in 30 s)" % [m0, mold.call().size()])
+	_steps(d, int(300.0 / DT))
+	check(mold.call().size() <= d.MAX_MOLD, "...up to a cap (%d)" % mold.call().size())
+	var patch = mold.call()[0]
+	patch.progress = 0.5
+	_steps(d, 60)
+	check(patch.progress < 0.5, "half-mopped mold grows back")
+	for p in mold.call():
+		d.remove_feature(p)
+	_steps(d, int(10.0 / DT))
+	check(mold.call().is_empty(), "fully mopped mold stays gone")
+	d.queue_free()
+	await get_tree().process_frame
+
+	# Spirits
+	d = await _make_dungeon("large", 25, ["unbound_spirits"])
+	_calm(d)
+	var spirits = d.features.filter(func(f): return f.get_script() == d.SpiritScript)
+	check(spirits.size() == 3 and spirits.map(func(s): return s.color_name) == ["cyan", "magenta", "lime"], "a large dungeon has three spirits, one of each color")
+	var visited := {}
+	var off_floor := 0
+	for i in int(60.0 / DT):
+		_steps(d, 1)
+		visited[spirits[0].room_id] = true
+		if spirits.any(func(s): return not d.is_walkable(s.position, 5.0)):
+			off_floor += 1
+	check(visited.size() >= 3 and off_floor == 0, "spirits drift between rooms and stay reachable (%d rooms)" % visited.size())
+	check(d.puddles.any(func(p): return p.kind == "ectoplasm"), "they drip ectoplasm")
+	var wrong = _first(d, "totem.gd", func(t): return t.color_name == "lime")
+	_tp(d, wrong.position)
+	wrong.interact()
+	check(not spirits[0].can_interact(), "the wrong totem does nothing")
+	var right = _first(d, "totem.gd", func(t): return t.color_name == "cyan")
+	_tp(d, right.position)
+	right.interact()
+	check(d.tool.node == right and not wrong.carried, "picking up another totem sets the first one down")
+	# Chase it on foot from across its room.
+	_tp(d, d.rooms[spirits[0].room_id].rect.get_center())
+	var caught := false
+	for i in int(20.0 / DT):
+		if spirits[0].in_reach(d.player.position):
+			spirits[0].interact()
+			caught = true
+			break
+		d.step(DT, spirits[0].position - d.player.position, false, false, false, false)
+	check(caught and d.tool.is_empty() and not d.features.has(spirits[0]) and not d.features.has(right), "the matching totem binds the spirit after a chase")
+	d.queue_free()
+	await get_tree().process_frame
+
+
+## Walk the goblin around like a player would: get behind the rat, drive it
+## towards a cage in the middle of the room.
+func test_rat_herding() -> void:
+	for s in 8:
+		var d = await _make_dungeon("small", 40 + s, ["rats"])
+		d.time_left = 100000.0
+		for m in d.monsters.slice(1):
+			d.remove_feature(m)
+		var rat = d.monsters[0]
+		_tp(d, _supply(d, "cage").position)
+		d._interact()
+		var cage = d.tool.node
+		var t := 0.0
+		while cage.rat == null and t < 90.0:
+			t += DT
+			var room: Dictionary = d.room_at(rat.position)
+			if d.tool.has("node"):
+				# Carry the cage to wherever the rat is and set it down.
+				_tp(d, room.rect.get_center())
+				d._drop_held()
+			elif cage.position.distance_to(rat.position) > 260.0:
+				_tp(d, cage.position)
+				cage.interact()
+			var behind: Vector2 = rat.position + (rat.position - cage.position).normalized() * 45.0
+			d.step(DT, behind - d.player.position, false, false, false, false)
+		if cage.rat != null:
+			_tp(d, cage.position)
+			cage.interact()
+			var maint = d.room_named("maintenance").rect
+			_tp(d, maint.position + Vector2(40, maint.size.y - 40))
+			d.player.facing = Vector2.UP
+			d._drop_held()
+			check(not d.features.has(rat) and d.monsters.is_empty(), "rat %d herded in %.1f s and delivered" % [s, t])
+		else:
+			check(false, "rat %d never got caught" % s)
+		d.queue_free()
+		await get_tree().process_frame
+
+
+## Putt the head room by room with real charge-and-release strokes.
+func test_golf_course() -> void:
+	for s in 4:
+		var d = await _make_dungeon(["small", "medium"][s % 2], 60 + s, ["head_golf"])
+		_calm(d)
+		var head = _first(d, "golf_head.gd")
+		var strokes := 0
+		while d.features.has(head) and strokes < 80:
+			var goal := _next_waypoint(d, head.position)
+			var away: Vector2 = (goal - head.position).normalized()
+			_tp(d, head.position - away * 25.0)
+			strokes += 1
+			d.step(DT, Vector2.ZERO, true, true, false, false)
+			var hold: float = clampf((head.position.distance_to(goal) - 80.0) / 500.0, 0.05, 1.0)
+			_steps(d, int(hold * head.CHARGE_TIME / DT), true)
+			_steps(d, 1)
+			_tp(d, Vector2(-500, -500))
+			for i in 300:
+				if not d.features.has(head) or head.vel == Vector2.ZERO:
+					break
+				_steps(d, 1)
+		check(not d.features.has(head) and d._cheer_ttl > 0.0, "head sunk in %d strokes, with a cheer" % strokes)
+		d.queue_free()
+		await get_tree().process_frame
+
+
+## Next point on the way to the disposal fixture: the far end of the doorway
+## that leads there, or the fixture itself.
+func _next_waypoint(d, p: Vector2) -> Vector2:
+	var goal: int = d.room_named("disposal").id
+	var here := -1
+	for r in d.rooms:
+		if r.rect.has_point(p):
+			here = r.id
+	if here < 0:
+		var c: Dictionary = d.room_at(p)
+		here = c.a if _hops(d, c.a, goal) < _hops(d, c.b, goal) else c.b
+		return d.disposal.position if here == goal else d.rooms[here].rect.get_center()
+	if here == goal:
+		return d.disposal.position
+	for c in d.corridors:
+		for pair in [[c.a, c.b], [c.b, c.a]]:
+			if pair[0] == here and _hops(d, pair[1], goal) < _hops(d, here, goal):
+				var mouth: Vector2 = c.rect.intersection(d.rooms[here].rect).get_center()
+				var exit: Vector2 = c.rect.intersection(d.rooms[pair[1]].rect).get_center()
+				return mouth if p.distance_to(mouth) > 45.0 else exit
+	return p
+
+
+func _hops(d, from: int, to: int) -> int:
+	var dist := {from: 0}
+	var queue := [from]
+	while not queue.is_empty():
+		var a: int = queue.pop_front()
+		if a == to:
+			return dist[a]
+		for c in d.corridors:
+			for pair in [[c.a, c.b], [c.b, c.a]]:
+				if pair[0] == a and not dist.has(pair[1]):
+					dist[pair[1]] = dist[a] + 1
+					queue.append(pair[1])
+	return 999
+
+
+# --- Custom dungeon ----------------------------------------------------------------
+
+func test_custom() -> void:
+	var rng = RandomNumberGenerator.new()
+	var everything: Array = Gen.BASIC_FEATURES.keys() + Gen.FEATURES.keys()
+	var bad := []
+	for n in range(Gen.CUSTOM_MIN_PUBLIC, Gen.CUSTOM_MAX_PUBLIC + 1):
+		for i in 20:
+			rng.seed = n * 100 + i
+			var on: Array = everything.filter(func(_f): return rng.randf() < 0.5)
+			var L = Gen.generate_custom(n, on, rng)
+			if L.rooms.filter(func(r): return r.public).size() != n:
+				bad.append("%d public rooms wanted" % n)
+			if not _graph_connected(L) or not _public_connected(L):
+				bad.append("%d rooms not connected" % n)
+			var got: Array = L.basics + L.features
+			if got.size() != on.size() or on.any(func(f): return not got.has(f)):
+				bad.append("features differ")
+	check(bad.is_empty(), "custom layouts have exactly the chosen rooms and features %s" % str(bad.slice(0, 3)))
+
+	# The panel on the map
+	Game.new_game(5)
+	var main = MainScene.instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	main.skip_tutorial()
+	var map = main.current
+	map.select("custom")
+	check(map._checks.size() == everything.size(), "the checklist lists all %d features" % everything.size())
+	map.set_all_custom(false)
+	check(map._custom_start.disabled, "can't start with nothing to clean")
+	map._checks["broken_gear"].button_pressed = true
+	check(map._custom_start.disabled, "...or with only gear lying around")
+	map._checks["reanimator"].button_pressed = true
+	map._checks["gluttony_demon"].button_pressed = true
+	check(not map._checks["reanimator"].button_pressed, "only one Disposal Room variant at a time")
+	map.set_all_custom(false)
+	map._checks["rats"].button_pressed = true
+	map.set_custom_rooms(6)
+	check(not map._custom_start.disabled, "ready with rats switched on")
+	var day = Game.day
+	var coin = Game.coin
+	Game.fallen = [{"name": "Sir Later", "title": "Knight", "wealth": 1.0, "items": []}]
+	map.custom_chosen.emit()
+	await get_tree().process_frame
+	var d = main.current
+	check(d.get_script() == DungeonScript and d.public_rooms().size() == 6 and d.layout.features == ["rats"] and d.layout.basics == [], "starts the dungeon that was picked")
+	check(d.features.all(func(f): return f.get_script() in [d.MonsterScript, d.SupplyScript, d.BucketScript, d.DisposalScript]), "nothing in it but rats and fixtures")
+	d.finish()
+	check(Game.day == day and Game.coin == coin and Game.fallen.size() == 1 and Game.inventory.is_empty(), "practice costs no day, pays nothing, keeps nothing")
+	d.finished.emit({})
+	await get_tree().process_frame
+	check(main.current.get_script() == MapScript and main.current.selected == "custom" and Game.custom_dungeon.public_rooms == 6, "back to the map with the settings kept")
+	main.queue_free()
+	await get_tree().process_frame
+
+	# Every single feature on its own starts dirty and can be finished.
+	for f in everything:
+		if Gen.NO_MESS_ALONE.has(f):
+			continue
+		await bot_clean("small", [], 300, {"public_rooms": 2, "features": [f]})
+	await bot_clean("large", [], 301, {"public_rooms": 14, "features": everything.filter(func(f): return f != "reanimator")})
+	Game.new_game(42)
+
+
 # --- Bot -------------------------------------------------------------------------
 
 func _tp(d, p: Vector2) -> void:
@@ -599,12 +909,21 @@ func _hold_until(d, f, done: Callable) -> void:
 		d.step(DT, Vector2.ZERO, false, false, false, true)
 
 
-func bot_clean(size: String, forced: Array, seed_value: int) -> void:
-	var d = await _make_dungeon(size, seed_value, forced)
-	var label = "%s %s" % [size, str(d.layout.features)]
+func bot_clean(size: String, forced: Array, seed_value: int, custom := {}) -> void:
+	var d
+	if custom.is_empty():
+		d = await _make_dungeon(size, seed_value, forced)
+	else:
+		d = DungeonScript.new()
+		d.setup({"name": "Custom", "overlord": "You", "mob": "Gremlin", "custom": custom}, seed_value)
+		add_child(d)
+		await get_tree().process_frame
+		d._start()
+		check(not d.is_spotless(), "custom %s starts dirty" % str(custom.features))
+	var label = "%s %s" % [size, str(d.layout.basics.size()) + " basic + " + str(d.layout.features)]
 	d.time_left = 100000.0
 	var guard = 0
-	while not d.ended and guard < 4000:
+	while not d.ended and guard < 6000:
 		guard += 1
 		if d.carry != null:
 			if d.carry_is_corpse():
@@ -642,7 +961,22 @@ func bot_clean(size: String, forced: Array, seed_value: int) -> void:
 				_tp(d, target.position - d.player.facing.normalized() * 16.0)
 				target.sleep = 1.0
 				if target.kind == "mob":
-					d._interact()
+					target.interact()
+				elif target.kind == "rat":
+					if target.cage == null:
+						# Cage first, then the rat walks into it.
+						_tp(d, _supply(d, "cage").position)
+						_supply(d, "cage").interact()
+						var cage = d.tool.node
+						d._drop_held()
+						_tp(d, Vector2(-500, -500))
+						target.position = cage.position
+						target.sleep = 5.0
+						_steps(d, 25)
+					else:
+						target.cage.interact()
+						_tp(d, d.room_named("maintenance").rect.get_center())
+						d._drop_held()
 				else:
 					d._swing()
 			"tripwire.gd":
@@ -651,6 +985,25 @@ func bot_clean(size: String, forced: Array, seed_value: int) -> void:
 				d._interact()
 				_tp(d, target.post(1))
 				d._interact()
+			"golf_head.gd":
+				var around := Vector2.from_angle(guard * 0.7)
+				target.position = d.disposal.position + around * 70.0
+				_tp(d, target.position + around * 25.0)
+				d.step(DT, Vector2.ZERO, true, true, false, false)
+				_steps(d, 60)
+			"furniture.gd":
+				if not target.upright:
+					_hold_until(d, target, func(): return target.upright)
+				else:
+					target.shift((target.target - target.position).limit_length(8.0))
+			"flamethrower.gd":
+				_tp(d, target.position)
+				target.interact()
+			"spirit.gd":
+				if d.tool.get("type", "") != "totem" or d.tool.node.color_name != target.color_name:
+					_first(d, "totem.gd", func(t): return t.color_name == target.color_name).interact()
+				_tp(d, target.position)
+				target.interact()
 			"rune.gd":
 				_ensure_tool(d, "chalk")
 				_hold_until(d, target, func(): return target.armed)

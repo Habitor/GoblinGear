@@ -2,7 +2,8 @@ extends Node2D
 ## Dungeon Cleaning phase.
 ##
 ## The layout and its advanced features are rolled fresh on every clean
-## (see dungeon_generator.gd). Mess left in public rooms costs three times as
+## (see dungeon_generator.gd), or picked by the player for a custom dungeon,
+## which is practice: no pay and no gear to keep. Mess left in public rooms costs three times as
 ## much as mess in private rooms.
 ##
 ## Controls: WASD move, click to swing the mop (bonk), hold the left mouse
@@ -30,6 +31,14 @@ const DisposalScript = preload("res://scripts/dungeon/features/disposal.gd")
 const ArmorScript = preload("res://scripts/dungeon/features/armor.gd")
 const TreasureScript = preload("res://scripts/dungeon/features/treasure.gd")
 
+const PotScript = preload("res://scripts/dungeon/features/pot.gd")
+const GolfHeadScript = preload("res://scripts/dungeon/features/golf_head.gd")
+const CageScript = preload("res://scripts/dungeon/features/rat_cage.gd")
+const FurnitureScript = preload("res://scripts/dungeon/features/furniture.gd")
+const FlamethrowerScript = preload("res://scripts/dungeon/features/flamethrower.gd")
+const SpiritScript = preload("res://scripts/dungeon/features/spirit.gd")
+const TotemScript = preload("res://scripts/dungeon/features/totem.gd")
+
 const PLAYER_RADIUS := 12.0
 const SPEED := 230.0
 const REACH := 36.0
@@ -48,6 +57,9 @@ const TRAIL_SPACING := 48.0
 const TRAIL_LENGTH := 360.0
 const TRAIL_START_RADIUS := 13.0
 const TRAIL_END_RADIUS := 5.0
+## Sentient Mold: a new patch grows this often while any is left, up to a cap.
+const MOLD_SPREAD_SECONDS := 3.0
+const MAX_MOLD := 45
 const GOLD_BY_SIZE := {"small": 10, "medium": 16, "large": 22}
 
 var info := {}           # the World Map entry: name, overlord, size, mob
@@ -57,14 +69,17 @@ var corridors: Array = []
 var rng := RandomNumberGenerator.new()
 
 var features: Array = []
-var traps: Array = []
+var traps: Array = []     # everything that reacts to creatures walking (pots too)
 var puddles: Array = []
 var monsters: Array = []
 var total_weight := 0.0
 
 var player: Node2D
 var vel := Vector2.ZERO
-var tool := {}            # {type, charges}
+var tool := {}            # {type, charges} plus node for the bucket, cages and totems
+var disposal: Node2D      # the Disposal Room fixture
+var last_motion := Vector2.ZERO  # how far the goblin moved this step
+var golf = null           # the head being lined up while the mouse is held
 var carry = null          # a corpse or armor piece being dragged
 var mop_filth := 0.0
 var stun := 0.0
@@ -84,6 +99,9 @@ var _drag_dist := 0.0
 var _filth_warned := 0.0
 var _messages: Array = []
 var _populated := false
+var _reserved: Array = [] # spots to keep other features off (plates, furniture outlines)
+var _mold_timer := 0.0
+var _cheer_ttl := 0.0
 
 var _camera: Camera2D
 var _layer: CanvasLayer
@@ -92,6 +110,7 @@ var _hud_clean: Label
 var _hud_tool: Label
 var _hud_hint: Label
 var _hud_toast: Label
+var _hud_cheer: Label
 var _filth_bar: ProgressBar
 var _minimap: Control
 var _overlay: Control
@@ -104,11 +123,19 @@ func setup(p_info: Dictionary, seed_value: int = -1, forced_features: Array = []
 		rng.seed = seed_value
 	else:
 		rng.seed = Game.rng.randi()
-	layout = Gen.generate(info.size, rng, forced_features)
+	if is_custom():
+		layout = Gen.generate_custom(info.custom.public_rooms, info.custom.features, rng)
+		info.size = layout.size
+	else:
+		layout = Gen.generate(info.size, rng, forced_features)
 	rooms = layout.rooms
 	corridors = layout.corridors
 	time_limit = layout.time
 	time_left = time_limit
+
+
+func is_custom() -> bool:
+	return info.has("custom")
 
 
 func _ready() -> void:
@@ -144,6 +171,7 @@ func room_named(kind: String) -> Dictionary:
 
 func _populate() -> void:
 	var feats: Array = layout.features
+	var basics: Array = layout.basics
 	var size_cfg: Dictionary = Gen.SIZES[info.size]
 	var per: int = size_cfg.per_feature
 	var pub := public_rooms()
@@ -156,14 +184,17 @@ func _populate() -> void:
 
 	# Private room fixtures
 	var disp := _spawn(DisposalScript.new(), disposal_room.rect.get_center())
+	disposal = disp
 	disp.kind = layout.disposal_type
 	disp.room_rect = disposal_room.rect
 	_spawn(BucketScript.new(), maint.rect.get_center() + Vector2(-70, -30))
-	var maint_slots := [Vector2(70, -30), Vector2(0, -60)]
+	var maint_slots := [Vector2(70, -30), Vector2(0, -60), Vector2(75, 45)]
 	if feats.has("torches"):
 		_spawn_supply("torch", maint.rect.get_center() + maint_slots.pop_front())
 	if feats.has("spilled_treasure"):
 		_spawn_supply("sack", maint.rect.get_center() + maint_slots.pop_front())
+	if feats.has("rats"):
+		_spawn_supply("cage", maint.rect.get_center() + maint_slots.pop_front())
 	var trap_room := room_named("trap")
 	if not trap_room.is_empty():
 		var x := -70.0
@@ -173,10 +204,10 @@ func _populate() -> void:
 				x += 70.0
 
 	# Basic features: blood, footprints, corpses, gear (public rooms only)
-	for r in pub:
+	for r in pub if basics.has("blood") else []:
 		for i in rng.randi_range(1, 2):
 			spawn_puddle("blood", _free_point(r, 40, 30), rng.randf_range(16, 28))
-	for i in rng.randi_range(1, 2):
+	for i in rng.randi_range(1, 2) if basics.has("footprints") else 0:
 		var r: Dictionary = pub[rng.randi_range(0, pub.size() - 1)]
 		var p := _free_point(r, 50, 0)
 		var dir := Vector2.from_angle(rng.randf() * TAU)
@@ -186,10 +217,11 @@ func _populate() -> void:
 				fp.print_dir = dir
 				fp.print_color = Color(0.4, 0.12, 0.1)
 	var nobody := ["Some Guy", "A Bard", "Gary", "Doug the Brave", "An Intern"]
-	for i in maxi(1, pub.size() / 3):
+	for i in maxi(1, pub.size() / 3) if basics.has("corpses") else 0:
 		var c := _spawn_corpse(_free_point(pub[rng.randi_range(0, pub.size() - 1)], 50, 50), nobody[rng.randi_range(0, nobody.size() - 1)], false)
 		c.items = [Game.make_item(ItemDB.random_loot_id(rng))]
-	for f in Game.fallen:
+	# Bodies of the player's own customers wait for a real job.
+	for f in Game.fallen if not is_custom() else []:
 		var c := _spawn_corpse(_free_point(pub[rng.randi_range(0, pub.size() - 1)], 50, 50), f.name, false)
 		var loot: Array = []
 		for it in f.items:
@@ -198,8 +230,9 @@ func _populate() -> void:
 			loot.append(Game.make_item(ItemDB.random_loot_id(rng), f.name))
 		c.items = loot
 		recognitions.append("%s the %s is in here somewhere. Still wearing your handiwork." % [f.name, f.title])
-	Game.fallen.clear()
-	for i in ceili(pub.size() / 2.0):
+	if not is_custom():
+		Game.fallen.clear()
+	for i in ceili(pub.size() / 2.0) if basics.has("broken_gear") else 0:
 		var g := _spawn(GearScript.new(), _free_point(pub[rng.randi_range(0, pub.size() - 1)], 40, 40))
 		g.item = Game.make_item(ItemDB.random_loot_id(rng))
 
@@ -207,6 +240,13 @@ func _populate() -> void:
 	var spread := pub.duplicate()
 	_shuffle(spread)
 	var next_room := func(k: int) -> Dictionary: return spread[k % spread.size()]
+	# Flamethrowers go first: their lever, plate and curtains have fixed spots.
+	if feats.has("flamethrowers"):
+		for k in mini(maxi(1, per - 1), spread.size()):
+			var fl := _spawn(FlamethrowerScript.new(), Vector2.ZERO)
+			fl.feature_id = "flamethrowers"
+			fl.setup(next_room.call(k).rect, rng.randf() < 0.5, rng)
+			_reserved.append(fl.plate)
 	if feats.has("tripwires"):
 		for k in per:
 			var r: Dictionary = next_room.call(k)
@@ -283,6 +323,52 @@ func _populate() -> void:
 			gold.is_chest = false
 			gold.chest = chest
 
+	if feats.has("furniture"):
+		for k in per + 1:
+			var r: Dictionary = next_room.call(k + 1)
+			var fu := _spawn(FurnitureScript.new(), _free_point(r, 50, 50))
+			fu.feature_id = "furniture"
+			fu.kind = FurnitureScript.KINDS[k % FurnitureScript.KINDS.size()]
+			fu.home = r.rect
+			fu.target = _free_point(r, 48, 62)
+			for attempt in 20:
+				if fu.target.distance_to(fu.position) > 70.0:
+					break
+				fu.target = _free_point(r, 48, 62)
+			_reserved.append(fu.target)
+	if feats.has("breakable_pots"):
+		for k in per * 2 + 2:
+			var pot := _spawn(PotScript.new(), _free_point(next_room.call(k), 45, 45))
+			pot.feature_id = "breakable_pots"
+		# A few didn't survive the adventurers.
+		for k in per:
+			spawn_puddle("goo", _free_point(next_room.call(k + 1), 45, 40), rng.randf_range(17, 23))
+	if feats.has("head_golf"):
+		var head := _spawn(GolfHeadScript.new(), _free_point(next_room.call(0), 50, 45))
+		head.feature_id = "head_golf"
+		head.z_index = 2
+	if feats.has("rats"):
+		for k in per:
+			var m := _spawn(MonsterScript.new(), _free_point(next_room.call(k + 2), 50, 30))
+			m.setup("rat", Rect2())
+	if feats.has("sentient_mold"):
+		for k in maxi(1, per - 1):
+			spawn_puddle("mold", _free_point(next_room.call(k + 1), 50, 40), 19.0)
+		for k in per * 2:
+			_spread_mold()
+	if feats.has("unbound_spirits"):
+		var colors: Array = SpiritScript.COLORS.keys()
+		for k in mini(colors.size(), per - 1):
+			var haunt: Dictionary = next_room.call(k)
+			var sp := _spawn(SpiritScript.new(), _free_point(haunt, 50, 40))
+			sp.feature_id = "unbound_spirits"
+			sp.setup(colors[k], haunt.id)
+			sp.z_index = 4
+			var hiding: Array = rooms.filter(func(r): return r.id != haunt.id)
+			var totem := _spawn(TotemScript.new(), _free_point(hiding[rng.randi_range(0, hiding.size() - 1)], 50, 50))
+			totem.feature_id = "unbound_spirits"
+			totem.color_name = colors[k]
+
 	add_child(player)
 	_populated = true
 	for f in features:
@@ -304,8 +390,10 @@ func _spawn(node: Node2D, pos: Vector2) -> Node2D:
 	node.z_index = 1  # above puddles (z 0), below monsters and the goblin
 	add_child(node)
 	features.append(node)
-	if node.get_script() in [TripwireScript, RuneScript, PitScript, DartScript]:
+	if node.get_script() in [TripwireScript, RuneScript, PitScript, DartScript, FlamethrowerScript]:
 		node.tag = "trap"
+		traps.append(node)
+	if node.get_script() == PotScript:
 		traps.append(node)
 	if node.get_script() == MonsterScript:
 		monsters.append(node)
@@ -361,6 +449,19 @@ func spawn_undead(pos: Vector2, who: String) -> void:
 	toast("%s lurches back out of the Reanimator!" % who)
 
 
+## Grow one new patch of mold next to an existing one.
+func _spread_mold() -> void:
+	var patches := puddles.filter(func(p): return p.kind == "mold")
+	if patches.is_empty() or patches.size() >= MAX_MOLD:
+		return
+	for attempt in 8:
+		var from = patches[rng.randi_range(0, patches.size() - 1)]
+		var p: Vector2 = from.position + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(22, 30)
+		if is_walkable(p, 12.0) and not patches.any(func(m): return m.position.distance_to(p) < 20.0):
+			spawn_puddle("mold", p, rng.randf_range(15, 20))
+			return
+
+
 ## A random spot inside a room, kept away from walls and other fixtures.
 func _free_point(room: Dictionary, margin: float, spacing: float) -> Vector2:
 	var r: Rect2 = room.rect.grow(-margin)
@@ -369,7 +470,7 @@ func _free_point(room: Dictionary, margin: float, spacing: float) -> Vector2:
 	var best := r.get_center()
 	for attempt in 30:
 		var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
-		var ok := true
+		var ok := not _reserved.any(func(q): return q.distance_to(p) < spacing)
 		for f in features:
 			if f.get_script() == PuddleScript:
 				continue
@@ -417,6 +518,8 @@ func move_creature(c: Node2D, motion: Vector2, radius: float) -> bool:
 	var is_monster := c != player
 	var ok := true
 	var target := from + motion
+	if not is_monster:
+		target = _push_furniture(from, target, radius)
 	if not _can_stand(c, target, radius, is_monster):
 		ok = false
 		target = from + Vector2(motion.x, 0)
@@ -428,6 +531,29 @@ func move_creature(c: Node2D, motion: Vector2, radius: float) -> bool:
 	if target != from:
 		_after_move(c, from, target)
 	return ok
+
+
+## Upright furniture is solid. Walking into a piece pushes it along; if it
+## won't budge the goblin slides around it. Returns where the goblin ends up.
+func _push_furniture(from: Vector2, target: Vector2, radius: float) -> Vector2:
+	for f in features:
+		if f.get_script() != FurnitureScript or not f.upright:
+			continue
+		var gap: float = radius + f.RADIUS
+		var before := from.distance_to(f.position)
+		var dist := target.distance_to(f.position)
+		if dist >= gap or dist >= before or dist < 0.01:
+			continue
+		var out: Vector2 = (target - f.position) / dist
+		if f.placed or not f.shift(-out * (gap - dist)):
+			target = f.position + out * minf(gap, before)
+	return target
+
+
+## A loose object rolled or slid to `p`: let pots and the like react.
+func object_moved(p: Vector2, radius: float) -> void:
+	for f in features.duplicate():
+		f.on_object_moved(p, radius)
 
 
 func _can_stand(c: Node2D, p: Vector2, radius: float, is_monster: bool) -> bool:
@@ -456,7 +582,7 @@ func _after_move(c: Node2D, from: Vector2, to: Vector2) -> void:
 	var pd = puddle_at(to)
 	if pd != null:
 		tr.timer = 2.0
-		tr.color = Color(0.45, 0.08, 0.1) if pd.kind == "blood" else Color(0.25, 0.6, 0.3)
+		tr.color = PuddleScript.PRINT_COLORS[pd.kind]
 		tr.dist = 0.0
 	elif tr.timer > 0.0:
 		tr.dist += from.distance_to(to)
@@ -511,12 +637,18 @@ func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, int
 		_tracks[id].timer = maxf(0.0, _tracks[id].timer - delta)
 
 	var scrubbing := false
+	last_motion = Vector2.ZERO
 	if stun <= 0.0:
+		var was_at := player.position
 		_move_player(delta, input, mop_down)
+		last_motion = player.position - was_at
 		if swing_pressed:
-			_swing()
+			golf = _head_to_putt()
+			if golf == null:
+				_swing()
+		_golf(delta, mop_down)
 		mop_held_time = mop_held_time + delta if mop_down else 0.0
-		if mop_down and (mop_held_time >= SCRUB_DELAY or not Input.is_action_pressed("mop")) and carry == null:
+		if mop_down and (mop_held_time >= SCRUB_DELAY or not Input.is_action_pressed("mop")) and carry == null and golf == null:
 			scrubbing = _scrub(delta)
 		if interact_pressed:
 			_interact()
@@ -526,10 +658,15 @@ func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, int
 	else:
 		vel = Vector2.ZERO
 		hold_target = null
+		_cancel_golf()
 
 	for f in features.duplicate():
-		if is_instance_valid(f):
+		if is_instance_valid(f) and not f.is_queued_for_deletion():
 			f.tick(delta)
+	_mold_timer += delta
+	if _mold_timer >= MOLD_SPREAD_SECONDS:
+		_mold_timer = 0.0
+		_spread_mold()
 
 	player.scrubbing = scrubbing
 	player.stunned = stun
@@ -605,20 +742,55 @@ func _ground_bucket():
 	return null
 
 
-func take_bucket(b: Node2D) -> void:
-	_drop_bucket()
-	b.carried = true
-	tool = {"type": "bucket", "charges": -1, "node": b}
-	toast("Picked up the water bucket. E puts it down.")
+## Hold something that exists in the dungeon (bucket, rat cage, totem) rather
+## than a supply. E sets it down again.
+func hold_node(kind: String, node: Node2D) -> void:
+	_drop_held()
+	node.carried = true
+	tool = {"type": kind, "charges": -1, "node": node}
+	toast("Picked up the %s. E puts it down." % SupplyScript.TOOLS[kind].name.to_lower())
 
 
-func _drop_bucket() -> void:
-	if tool.get("type", "") != "bucket":
+func _drop_held() -> void:
+	if not tool.has("node"):
 		return
-	var b = tool.node
-	b.carried = false
-	b.position = player.position + player.facing.normalized() * 22.0
+	var n = tool.node
+	n.carried = false
+	n.position = player.position + player.facing.normalized() * 22.0
+	if not is_walkable(n.position, 8.0):
+		n.position = player.position
 	tool = {}
+	if n.has_method("put_down"):
+		n.put_down()
+
+
+# --- Head golf -----------------------------------------------------------------
+
+func _head_to_putt():
+	for f in features:
+		if f.get_script() == GolfHeadScript and f.can_putt():
+			return f
+	return null
+
+
+## Charge while the mouse is held, putt when it's let go.
+func _golf(delta: float, mop_down: bool) -> void:
+	if golf == null:
+		return
+	if not golf.can_putt():
+		_cancel_golf()
+	elif mop_down:
+		golf.charge(delta)
+	else:
+		golf.putt()
+		golf = null
+		swing = 0.2
+
+
+func _cancel_golf() -> void:
+	if golf != null:
+		golf.power = 0.0
+		golf = null
 
 
 func _swing() -> void:
@@ -647,9 +819,9 @@ func _interact() -> void:
 			return
 	if carry != null:
 		_drop_carry()
-	elif tool.get("type", "") == "bucket":
-		_drop_bucket()
-		toast("Set the bucket down.")
+	elif tool.has("node"):
+		toast("Set the %s down." % SupplyScript.TOOLS[tool.type].name.to_lower())
+		_drop_held()
 
 
 func _hold(delta: float) -> void:
@@ -674,8 +846,17 @@ func carry_is_corpse() -> bool:
 	return carry != null and carry.get_script() == CorpseScript
 
 
+## A big banner across the middle of the screen, for proud moments.
+func cheer(text: String) -> void:
+	_cheer_ttl = 2.6
+	_hud_cheer.text = text
+
+
 func take_tool(kind: String) -> void:
-	_drop_bucket()
+	if kind == "cage":
+		hold_node("cage", _spawn(CageScript.new(), player.position))
+		return
+	_drop_held()
 	var t: Dictionary = SupplyScript.TOOLS[kind]
 	tool = {"type": kind, "charges": t.charges}
 	var uses := "" if t.charges <= 0 else " (%d uses)" % t.charges
@@ -768,6 +949,8 @@ func hit_creature(c: Node2D, kind: String, duration: float, origin = null) -> vo
 				player.position = origin + Vector2(0, 20)
 		"dart":
 			toast("A sleep dart! Zzzz...")
+		"fire":
+			toast("HOT HOT HOT! Wait for the gap in the flames.")
 
 
 func remove_feature(f: Node2D) -> void:
@@ -777,6 +960,8 @@ func remove_feature(f: Node2D) -> void:
 	monsters.erase(f)
 	if hold_target == f:
 		hold_target = null
+	if golf == f:
+		golf = null
 	f.queue_free()
 
 
@@ -837,9 +1022,10 @@ func finish() -> void:
 	if score >= 0.999:
 		bonus = int(base * 0.2) + int(maxf(0.0, time_left) * 0.25)
 	var net := maxi(0, pay + bonus - bribes)
-	for it in collected:
-		Game.add_item(it)
-	Game.add_coin(net, "cleaning")
+	if not is_custom():
+		for it in collected:
+			Game.add_item(it)
+		Game.add_coin(net, "cleaning")
 	var lo := leftovers()
 	var result := {
 		"score": score,
@@ -948,6 +1134,15 @@ func _build_hud() -> void:
 	_hud_toast.position = Vector2(640, 690)
 	_layer.add_child(_hud_toast)
 
+	_hud_cheer = UI.label("", 44, UI.GOLD)
+	_hud_cheer.position = Vector2(0, 170)
+	_hud_cheer.size = Vector2(1280, 120)
+	_hud_cheer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hud_cheer.add_theme_color_override("font_outline_color", Color.BLACK)
+	_hud_cheer.add_theme_constant_override("outline_size", 10)
+	_hud_cheer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layer.add_child(_hud_cheer)
+
 	_minimap = Control.new()
 	_minimap.position = Vector2(1280 - 230, 62)
 	_minimap.size = Vector2(220, 150)
@@ -984,6 +1179,10 @@ func _update_hud() -> void:
 			t += " %d/%d" % [tool.charges, TreasureScript.SACK_CAPACITY]
 		elif tool.charges > 0:
 			t += " x%d" % tool.charges
+		elif tool.type == "totem":
+			t = "%s Totem" % tool.node.color_name.capitalize()
+		elif tool.type == "cage" and tool.node.rat != null:
+			t = "Caged Rat"
 	_hud_tool.text = ("Holding: " + t) if t != "" else ""
 	_hud_hint.text = _hint_text()
 
@@ -1003,6 +1202,10 @@ func _hint_text() -> String:
 		return "Mop is full of gunk. Scrub the water bucket to wash it."
 	if tool.get("type", "") == "bucket":
 		return "Carrying the water bucket. E sets it down."
+	if tool.get("type", "") == "cage":
+		return "E sets the cage down." if tool.node.rat == null else "Take the caged rat to the Maintenance Room. E sets it down."
+	if tool.get("type", "") == "totem":
+		return "Catch the %s spirit and press E. E also sets the totem down." % tool.node.color_name
 	return "WASD move | click swing mop | hold click or Space scrub | E interact"
 
 
@@ -1010,6 +1213,9 @@ func _tick_messages(delta: float) -> void:
 	for m in _messages:
 		m.ttl -= delta
 	_messages = _messages.filter(func(m): return m.ttl > 0.0)
+	_cheer_ttl = maxf(0.0, _cheer_ttl - delta)
+	if _hud_cheer != null:
+		_hud_cheer.modulate.a = minf(1.0, _cheer_ttl * 1.5)
 	if _hud_toast != null:
 		_hud_toast.text = "" if _messages.is_empty() else _messages[-1].text
 
@@ -1021,13 +1227,21 @@ func _show_intro() -> void:
 	var v := UI.modal(_overlay, 760)
 	v.add_child(UI.label(info.name, 30, UI.GOLD))
 	v.add_child(UI.label("Overlord: %s   |   %s dungeon, %d rooms   |   %d seconds" % [info.overlord, Gen.SIZES[info.size].label, rooms.size(), int(time_limit)], 16, UI.MUTED))
-	v.add_child(UI.label("Basic: blood stains, footprints, corpses, broken gear. PUBLIC rooms count 3x.", 16, Color.WHITE, true))
+	if is_custom():
+		v.add_child(UI.label("Custom dungeon: just for practice. No pay, no gear to keep, and it doesn't use up the day.", 16, UI.GOLD, true))
+	var basics: Array = layout.basics.map(func(f): return Gen.BASIC_FEATURES[f].name.to_lower())
+	v.add_child(UI.label("Basic: %s. PUBLIC rooms count 3x." % (", ".join(basics) if not basics.is_empty() else "none"), 16, Color.WHITE, true))
 	v.add_child(UI.label("Advanced features in this clean:", 18, UI.ACCENT))
-	for f in layout.features:
-		var fi: Dictionary = Gen.FEATURES[f]
-		var rare := "  [RARE]" if Gen.is_rare(f) else ""
-		var tag := (" (%s)" % fi.tag) if fi.tag != "" else ""
-		v.add_child(UI.label("%s%s%s: %s" % [fi.name, tag, rare, fi.desc], 15, UI.GOLD if rare != "" else Color.WHITE, true))
+	if layout.features.is_empty():
+		v.add_child(UI.label("None.", 15))
+	elif layout.features.size() > 7:
+		# Too many to describe one by one (custom dungeons only).
+		v.add_child(UI.label(", ".join(layout.features.map(func(f): return Gen.FEATURES[f].name)), 15, Color.WHITE, true))
+	else:
+		for f in layout.features:
+			var fi: Dictionary = Gen.FEATURES[f]
+			var tag := (" (%s)" % fi.tag) if fi.tag != "" else ""
+			v.add_child(UI.label("%s%s: %s" % [fi.name, tag, fi.desc], 15, Color.WHITE, true))
 	for r in recognitions:
 		v.add_child(UI.label(r, 15, Color(1, 0.7, 0.5), true))
 	v.add_child(UI.label("WASD move | click to swing the mop | hold click (or Space) to scrub | E interact, hold E on cranks, runes and launchers. Carry the water bucket around and scrub it to wash the mop", 14, UI.MUTED, true))
@@ -1051,6 +1265,10 @@ func _show_results(result: Dictionary) -> void:
 	v.add_child(UI.label("Contract complete: grade %s" % result.grade, 30, UI.GOLD))
 	v.add_child(UI.label("Cleanliness: %d%%" % int(result.score * 100), 20))
 	v.add_child(UI.label("Jobs left in public rooms: %d   private rooms: %d" % [result.public_left, result.private_left], 16, UI.MUTED))
+	if is_custom():
+		v.add_child(UI.label("Practice run: no pay and no gear, but the overlords are watching. Probably.", 16, UI.GOLD, true))
+		v.add_child(UI.button("Back to the World Map", func(): finished.emit(result), 20))
+		return
 	v.add_child(UI.label("Pay %d%s%s = %d coin" % [result.pay, ("  + %d spotless bonus" % result.bonus) if result.bonus > 0 else "", ("  - %d bribes" % result.bribes) if result.bribes > 0 else "", result.net], 18, UI.GOLD, true))
 	v.add_child(UI.label("Broken gear collected: %d" % result.collected.size(), 18))
 	v.add_child(UI.button("Haul it back to the Workshop", func(): finished.emit(result), 20))

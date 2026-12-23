@@ -24,9 +24,14 @@ func _ready() -> void:
 	m.select("dungeon:2")
 	await _frames(3)
 	await _save("2_map_dungeon")
+	Game.custom_dungeon = {"public_rooms": 9, "features": ["blood", "corpses", "breakable_pots", "head_golf", "rats", "furniture", "flamethrowers", "sentient_mold", "unbound_spirits"]}
+	m.select("custom")
+	await _frames(3)
+	await _save("2_map_custom")
 	m.queue_free()
+	await _new_features()
 
-	var all := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs", "animated_armor", "spilled_treasure", "gluttony_demon"]
+	var all := ["tripwires", "runes", "pit_trap", "torches", "sleep_darts", "slimes", "mobs", "animated_armor", "spilled_treasure", "gluttony_demon", "breakable_pots", "head_golf", "rats", "furniture", "flamethrowers", "sentient_mold", "unbound_spirits"]
 	var n := 3
 	for dg in Game.dungeons:
 		var d := DungeonScript.new()
@@ -45,6 +50,43 @@ func _ready() -> void:
 		d.queue_free()
 		n += 1
 	get_tree().quit()
+
+
+## A custom dungeon with only the newest features, one shot per feature.
+func _new_features() -> void:
+	var d := DungeonScript.new()
+	d.setup({"name": "Custom Dungeon", "overlord": "You", "mob": "Gremlin", "custom": Game.custom_dungeon}, 77)
+	add_child(d)
+	await _frames(3)
+	await _save("2_custom_intro")
+	d._start()
+	d.running = false  # hold still for the camera
+	for f in d.features.duplicate():
+		var file: String = f.get_script().resource_path.get_file().get_basename()
+		if file == "puddle" and f.kind == "mold":
+			file = "mold"
+		elif file == "monster":
+			file = f.kind
+		elif not file in ["pot", "golf_head", "furniture", "flamethrower", "spirit", "totem", "rat_cage"]:
+			continue
+		if FileAccess.file_exists(dir.path_join("new_%s.png" % file)):
+			continue
+		d.player.position = f.anchor() + Vector2(-30, 12)
+		if file == "golf_head":
+			f.power = 0.6
+		if file == "flamethrower":
+			while not f.is_lit(1):
+				f.clock += 0.05
+		if file == "rat":
+			var cage = d.CageScript.new()
+			d._spawn(cage, f.position + Vector2(60, 0))
+		d._update_hud()
+		await _frames(4)
+		await _save("new_%s" % file)
+	d.cheer("HEAD IN THE HOLE! 4 strokes\nThe crowd goes mild!")
+	await _frames(2)
+	await _save("new_cheer")
+	d.queue_free()
 
 
 func _shot(node: Node, name: String) -> void:

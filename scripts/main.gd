@@ -3,6 +3,7 @@ extends Node
 ##   Map -> Dungeon -> Workshop -> Map
 ##   Map -> Market -> Map
 ##   Map -> Workshop -> Map
+##   Map -> Custom dungeon -> Map
 ## A new game opens with the story card and the tutorial, then the World Map.
 
 const TitleScript = preload("res://scripts/flow/title_screen.gd")
@@ -56,14 +57,17 @@ func skip_tutorial() -> void:
 	show_map()
 
 
-func show_map() -> void:
+func show_map(select := "") -> void:
 	if _check_game_over():
 		return
 	var m := MapScript.new()
 	m.dungeon_chosen.connect(start_dungeon)
 	m.market_chosen.connect(start_market)
 	m.workshop_chosen.connect(start_workshop)
+	m.custom_chosen.connect(start_custom_dungeon)
 	_swap(m)
+	if select != "":
+		m.select(select)
 
 
 func start_dungeon(dg: Dictionary) -> void:
@@ -71,6 +75,14 @@ func start_dungeon(dg: Dictionary) -> void:
 	var d := DungeonScript.new()
 	d.setup(dg)
 	d.finished.connect(func(_result): start_workshop())
+	_swap(d)
+
+
+## Practice in a dungeon of the player's own design. Free: no day, no pay.
+func start_custom_dungeon() -> void:
+	var d := DungeonScript.new()
+	d.setup({"name": "Custom Dungeon", "overlord": "You", "mob": "Gremlin", "custom": Game.custom_dungeon.duplicate(true)})
+	d.finished.connect(func(_result): show_map("custom"))
 	_swap(d)
 
 

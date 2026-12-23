@@ -2,12 +2,18 @@ extends "res://scripts/dungeon/features/feature.gd"
 ## Dungeon denizens (Monster tag).
 ##   slime:  wanders its room leaving slippery slime. Three bonks to pop.
 ##   mob:    the Overlord's minion. Bribe it (E) to go wait in the Barracks.
+##   rat:    runs all over the dungeon and flees from the goblin. Herd it into
+##           a rat cage (see rat_cage.gd).
 ##   undead: raised by the Reanimator. Wanders the whole dungeon. Bonking
 ##           only dazes it.
 ## All of them track footprints through puddles and set off traps.
 
 ## Distance a slime travels between slime drops.
 const TRAIL_SPACING := 110.0
+const RAT_FLEE_RANGE := 95.0
+const RAT_FLEE_SPEED := 165.0
+## A fleeing rat this close to an open cage veers towards it.
+const RAT_CAGE_PULL_RANGE := 65.0
 
 var kind := "slime"
 var label := ""
@@ -21,6 +27,8 @@ var trail_dist := 0.0
 var sleep := 0.0
 var flash := 0.0
 var bribed := false
+var cage = null           # the cage this rat is caught in
+var dart_timer := 0.0     # a cornered rat is making a break for it
 var color := Color(0.4, 0.9, 0.5)
 
 
@@ -38,6 +46,12 @@ func setup(p_kind: String, room_rect: Rect2, p_label: String = "") -> void:
 			feature_id = "mobs"
 			speed = 55.0
 			color = Color(0.6, 0.45, 0.75)
+		"rat":
+			feature_id = "rats"
+			speed = 80.0
+			radius = 9.0
+			home = Rect2()
+			color = Color(0.5, 0.45, 0.45)
 		"undead":
 			feature_id = "reanimator"
 			speed = 50.0
@@ -51,6 +65,8 @@ func counts() -> bool:
 			return hp > 0
 		"mob":
 			return not bribed
+		"rat":
+			return true
 	return false
 
 
@@ -60,6 +76,14 @@ func mess_weight() -> float:
 
 func remaining() -> float:
 	return 1.0 if counts() else 0.0
+
+
+func anchor() -> Vector2:
+	return cage.anchor() if cage != null else position
+
+
+func in_reach(p: Vector2) -> bool:
+	return cage == null and super.in_reach(p)
 
 
 func can_interact() -> bool:
@@ -76,6 +100,8 @@ func hint() -> String:
 			return "Click: bonk the slime (%d more)" % hp
 		"mob":
 			return "" if bribed else "E: bribe the %s to wait in the Barracks (%d coin)" % [label, d.BRIBE_COST]
+		"rat":
+			return "A rat! Set down a cage from the Maintenance Room and chase it in."
 		"undead":
 			return "An undead adventurer. It's not your problem. Mostly."
 	return ""
@@ -92,6 +118,8 @@ func bonk() -> void:
 				d.spawn_puddle("slime", position, 22.0)
 				d.toast("Splat! (Now mop that up.)")
 				d.remove_feature(self)
+		"rat":
+			d.toast("SQUEAK! It wants a cage, not a mop.")
 		"undead":
 			sleep = 2.0
 		"mob":
@@ -99,9 +127,13 @@ func bonk() -> void:
 
 
 func tick(delta: float) -> void:
+	if cage != null:
+		return
 	flash = maxf(0.0, flash - delta)
 	if sleep > 0.0:
 		sleep -= delta
+		return
+	if kind == "rat" and _flee(delta):
 		return
 	turn_timer -= delta
 	if turn_timer <= 0.0:
@@ -119,6 +151,27 @@ func tick(delta: float) -> void:
 			# Never stack slime on an existing puddle.
 			if not d.overlaps_puddle(position, r):
 				d.spawn_puddle("slime", position, r)
+
+
+## Rats run from the goblin. Returns true if it's fleeing this frame.
+func _flee(delta: float) -> bool:
+	dart_timer = maxf(0.0, dart_timer - delta)
+	var away: Vector2 = position - d.player.position
+	if away.length() > RAT_FLEE_RANGE:
+		return false
+	if dart_timer <= 0.0:
+		dir = away.normalized()
+		for f in d.features:
+			if f.get_script() == d.CageScript and f.is_open() and f.position.distance_to(position) < RAT_CAGE_PULL_RANGE:
+				dir = (dir + (f.position - position).normalized() * 0.7).normalized()
+				break
+	var before := position
+	d.move_creature(self, dir * RAT_FLEE_SPEED * delta, radius)
+	if dart_timer <= 0.0 and before.distance_to(position) < RAT_FLEE_SPEED * delta * 0.25:
+		# Cornered: make a break for it along the wall.
+		dart_timer = 0.45
+		dir = away.normalized().rotated(1.9 if d.rng.randf() < 0.5 else -1.9)
+	return true
 
 
 func _draw() -> void:
@@ -143,6 +196,14 @@ func _draw() -> void:
 			draw_colored_polygon(PackedVector2Array([Vector2(8, -12), Vector2(14, -22), Vector2(3, -14)]), col)
 			draw_circle(Vector2(-3, -8), 2, Color(1, 0.9, 0.2))
 			draw_circle(Vector2(3, -8), 2, Color(1, 0.9, 0.2))
+		"rat":
+			var f := dir.normalized()
+			draw_line(-f * 8.0, -f * 20.0 + f.orthogonal() * sin(_t * 12.0) * 4.0, Color(0.85, 0.6, 0.6), 2)
+			draw_circle(-f * 3.0, 8, col)
+			draw_circle(f * 6.0, 6, col.lightened(0.1))
+			draw_circle(f * 4.0 + f.orthogonal() * 5.0, 3, Color(0.85, 0.6, 0.6))
+			draw_circle(f * 4.0 - f.orthogonal() * 5.0, 3, Color(0.85, 0.6, 0.6))
+			draw_circle(f * 12.0, 1.5, Color.BLACK)
 		"undead":
 			draw_rect(Rect2(-9, -4, 18, 20), col.darkened(0.35))
 			draw_circle(Vector2(0, -10), 9, col)
