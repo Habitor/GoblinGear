@@ -12,6 +12,8 @@ const MarketScript = preload("res://scripts/market/market.gd")
 const MapScript = preload("res://scripts/world/world_map.gd")
 const SewingScript = preload("res://scripts/workshop/sewing_minigame.gd")
 const ItemDB = preload("res://scripts/data/item_db.gd")
+const MenuScript = preload("res://scripts/flow/main_menu.gd")
+const Settings = preload("res://scripts/settings.gd")
 const MainScene = preload("res://scenes/main.tscn")
 const IntroScript = preload("res://scripts/flow/intro_story.gd")
 const TutorialScript = preload("res://scripts/tutorial/tutorial.gd")
@@ -34,6 +36,8 @@ func check(cond: bool, what: String) -> void:
 func _ready() -> void:
 	await get_tree().process_frame
 	Game.new_game(42)
+	print("== Main menu")
+	await test_main_menu()
 	print("== Main scene and World Map")
 	await test_main_and_map()
 	print("== Tutorial")
@@ -75,13 +79,61 @@ func _ready() -> void:
 	get_tree().quit(1 if failures > 0 else 0)
 
 
+# --- Main menu -----------------------------------------------------------------
+
+func _press(node: Node, text: String) -> void:
+	for b in node.find_children("*", "Button", true, false):
+		if b.text == text and b.is_visible_in_tree():
+			b.pressed.emit()
+			return
+	check(false, "there is a visible '%s' button" % text)
+
+
+func test_main_menu() -> void:
+	# Keep the player's real settings out of the test.
+	var real_path: String = Settings.path
+	Settings.path = "user://test_settings.cfg"
+	DirAccess.remove_absolute(Settings.path)
+	Settings.apply()
+	var menu := MenuScript.new()
+	var got := []
+	menu.start_pressed.connect(func(): got.append("new"))
+	menu.skip_tutorial_pressed.connect(func(): got.append("skip"))
+	menu.exit_pressed.connect(func(): got.append("exit"))
+	add_child(menu)
+	_press(menu, "New Game")
+	_press(menu, "Skip Tutorial")
+	_press(menu, "Exit Game")
+	check(got == ["new", "skip", "exit"], "New Game, Skip Tutorial and Exit Game each send their signal")
+	check(menu.volume_slider.value == 100, "volume starts at 100%")
+	_press(menu, "Options")
+	check(menu.volume_slider.is_visible_in_tree(), "Options shows the audio slider")
+	menu.volume_slider.value = 50
+	check(absf(db_to_linear(AudioServer.get_bus_volume_db(0)) - 0.5) < 0.01, "the slider changes the game volume")
+	menu.volume_slider.value = 0
+	check(AudioServer.is_bus_mute(0), "zero is silent")
+	menu.volume_slider.value = 30
+	check(not AudioServer.is_bus_mute(0), "raising it again unmutes")
+	_press(menu, "Back")
+	check(not menu.volume_slider.is_visible_in_tree(), "Back returns to the menu")
+	menu.queue_free()
+	var again := MenuScript.new()
+	add_child(again)
+	check(again.volume_slider.value == 30, "the volume is remembered")
+	again.queue_free()
+	DirAccess.remove_absolute(Settings.path)
+	Settings.path = real_path
+	Settings.apply()
+	await get_tree().process_frame
+
+
 # --- Map -----------------------------------------------------------------------
 
 func test_main_and_map() -> void:
 	var main = MainScene.instantiate()
 	add_child(main)
 	await get_tree().process_frame
-	check(main.current != null, "title screen shows")
+	check(main.current.get_script() == MenuScript, "the game opens on the main menu")
 	main.start_game()
 	await get_tree().process_frame
 	check(main.current.get_script() == IntroScript, "starting shows the story card")

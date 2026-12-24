@@ -9,7 +9,13 @@ Design notes live in Notion: [Goblin Gear](https://app.notion.com/p/Goblin-Gear-
 1. Install [Godot 4.7](https://godotengine.org/download) (standard build, no .NET needed).
 2. In the Project Manager choose **Import**, pick this folder's `project.godot`, then press **Run** (F5).
 
-All art is placeholder shapes drawn in code, so there are no assets to import.
+All art is placeholder shapes drawn in code; the only imported asset is the title font.
+
+## Main menu
+
+**New Game** starts the story and tutorial, **Skip Tutorial** goes straight to the World Map, **Options** has the audio volume slider (remembered between sessions), and **Exit Game** quits.
+
+The title font is [New Rocker](https://fonts.google.com/specimen/New+Rocker), under the SIL Open Font License (`assets/fonts/new_rocker_OFL.txt`).
 
 ## Tutorial
 
@@ -17,7 +23,7 @@ A new game opens with the story card: you name your "character" (a humble hedge 
 
 A secret door opens, the goblin steps out, and Braggus the Gremlin King talks you through the job: drag the knight's body to the Bottomless Pit (a dotted line shows the way), then mop up. Once you've mopped some blood and washed the mop in the Maintenance Room bucket, Braggus starts the clock. Pay is 10 coin, plus 5 if the dungeon is spotless within 60 seconds; after that you can take as long as you like. Then it's on to the World Map. The knight's gear goes into your inventory.
 
-The title screen has a **Skip tutorial** button for testing; it goes straight to the World Map.
+The main menu has a **Skip Tutorial** button for testing; it goes straight to the World Map.
 
 Sounds (rumble, click, splat, clang) are placeholders synthesised in code (`scripts/audio/sfx.gd`).
 
@@ -95,7 +101,8 @@ scripts/dungeon/            Cleaning phase: generator, runtime, goblin
 scripts/dungeon/features/   One script per dungeon feature (puddles, traps, monsters, ...)
 scripts/workshop/           Repair list and the sewing minigame
 scripts/market/             Stall grid, sales and the upgrade shop
-scripts/flow/               Title, story/name card and end screens
+scripts/settings.gd         Player settings (audio volume)
+scripts/flow/               Main menu, story/name card and end screens
 scripts/tutorial/           The tutorial dungeon and Braggus's dialog box
 scripts/audio/sfx.gd        Placeholder sound effects made in code
 tests/smoke_test.tscn       Headless test that plays a full day
@@ -115,6 +122,7 @@ The smoke test checks 450 generated layouts against the size, feature and privat
 
 | | |
 | --- | --- |
+| ![Main menu](docs/screenshots/main_menu.png) | ![Options](docs/screenshots/options.png) |
 | ![World Map](docs/screenshots/world_map.png) | ![Dungeon intro](docs/screenshots/dungeon_intro.png) |
 | ![Tutorial name](docs/screenshots/tutorial_name.png) | ![Boulder](docs/screenshots/tutorial_boulder.png) |
 | ![Braggus](docs/screenshots/tutorial_braggus.png) | ![Path to the pit](docs/screenshots/tutorial_pit_path.png) |

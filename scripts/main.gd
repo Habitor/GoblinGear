@@ -6,7 +6,7 @@ extends Node
 ##   Map -> Custom dungeon -> Map
 ## A new game opens with the story card and the tutorial, then the World Map.
 
-const TitleScript = preload("res://scripts/flow/title_screen.gd")
+const MenuScript = preload("res://scripts/flow/main_menu.gd")
 const MapScript = preload("res://scripts/world/world_map.gd")
 const DungeonScript = preload("res://scripts/dungeon/dungeon.gd")
 const WorkshopScript = preload("res://scripts/workshop/workshop.gd")
@@ -14,12 +14,14 @@ const MarketScript = preload("res://scripts/market/market.gd")
 const EndScript = preload("res://scripts/flow/end_screen.gd")
 const IntroScript = preload("res://scripts/flow/intro_story.gd")
 const TutorialScript = preload("res://scripts/tutorial/tutorial.gd")
+const Settings = preload("res://scripts/settings.gd")
 
 var current: Node
 
 
 func _ready() -> void:
-	show_title()
+	Settings.apply()
+	show_main_menu()
 
 
 func _swap(node: Node) -> void:
@@ -29,11 +31,12 @@ func _swap(node: Node) -> void:
 	add_child(node)
 
 
-func show_title() -> void:
-	var t := TitleScript.new()
-	t.start_pressed.connect(start_game)
-	t.skip_tutorial_pressed.connect(skip_tutorial)
-	_swap(t)
+func show_main_menu() -> void:
+	var m := MenuScript.new()
+	m.start_pressed.connect(start_game)
+	m.skip_tutorial_pressed.connect(skip_tutorial)
+	m.exit_pressed.connect(func(): get_tree().quit())
+	_swap(m)
 
 
 func start_game() -> void:
@@ -114,5 +117,5 @@ func show_end(good: bool, title: String, body: String) -> void:
 	e.good = good
 	e.title = title
 	e.body = body
-	e.restart.connect(show_title)
+	e.restart.connect(show_main_menu)
 	_swap(e)
