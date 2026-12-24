@@ -46,6 +46,8 @@ func _ready() -> void:
 	print("== Feature mechanics")
 	await test_mechanics()
 	await test_new_features()
+	print("== No time limit, speed bonus, no debt deadline")
+	await test_speed_bonus()
 	print("== Rat herding and head golf, played by simple bots")
 	await test_rat_herding()
 	await test_golf_course()
@@ -138,8 +140,8 @@ func _tut_tp(t, p: Vector2) -> void:
 	t.stun = 0.0
 
 
-## Plays the whole tutorial. `speedy` cleans everything inside the timer;
-## otherwise the timer runs out with mess left.
+## Plays the whole tutorial, cleaning everything. `speedy` finishes inside the
+## bonus time; otherwise the bonus runs out first and cleaning carries on.
 func test_tutorial(speedy: bool) -> void:
 	Game.new_game(7)
 	var label := "fast" if speedy else "slow"
@@ -237,33 +239,39 @@ func test_tutorial(speedy: bool) -> void:
 	check(t.dialog != null and t.mop_filth <= 0.0, "%s: washing the mop makes Braggus start the clock" % label)
 	t.advance_dialog()
 	_tick(t, 1)
-	check(t.state == "timed" and t.time_left <= t.TIMER and t._hud_time.visible, "%s: 60 second timer shows" % label)
+	check(t.state == "timed" and t.elapsed < 0.1 and t.speed_bonus() == 5 and t._hud_time.visible, "%s: 60 second bonus clock shows" % label)
 	var coin_before: int = Game.coin
-	if speedy:
-		for guard in 4000:
-			if t.ended:
-				break
-			if t.mop_filth >= t.MOP_MAX - 1.0:
-				_tut_tp(t, bucket.position - Vector2(16, 0))
-				t.player.facing = Vector2.RIGHT
-				_tick(t, 2, {"mop_down": true})
-				continue
-			var target = null
-			for p in t.puddles:
-				if is_instance_valid(p) and p.remaining() > 0.0:
-					target = p
-					break
-			if target == null:
-				_tick(t, 1)
-				continue
-			_tut_tp(t, target.position - Vector2(16, 0))
-			t.player.facing = Vector2.RIGHT
-			t.time_left = t.TIMER
-			_tick(t, 2, {"mop_down": true})
-	else:
+	if not speedy:
 		_tick(t, int(t.TIMER / DT) + 5)
+		check(not t.ended and t.dialog == null and t.speed_bonus() == 0, "%s: the bonus runs out but the job carries on" % label)
+		t.ask_to_leave()
+		var paused_at: float = t.elapsed
+		_tick(t, 10)
+		check(t._overlay != null and t.elapsed == paused_at, "%s: asking to leave pauses the clock" % label)
+		t._start()
+	for guard in 4000:
+		if t.ended:
+			break
+		if t.mop_filth >= t.MOP_MAX - 1.0:
+			_tut_tp(t, bucket.position - Vector2(16, 0))
+			t.player.facing = Vector2.RIGHT
+			_tick(t, 2, {"mop_down": true})
+			continue
+		var target = null
+		for p in t.puddles:
+			if is_instance_valid(p) and p.remaining() > 0.0:
+				target = p
+				break
+		if target == null:
+			_tick(t, 1)
+			continue
+		_tut_tp(t, target.position - Vector2(16, 0))
+		t.player.facing = Vector2.RIGHT
+		if speedy:
+			t.elapsed = 0.0
+		_tick(t, 2, {"mop_down": true})
 	check(t.ended and t.dialog != null, "%s: Braggus has a parting line" % label)
-	check(t.success == speedy, "%s: outcome is %s" % [label, "in time" if speedy else "out of time"])
+	check(t.success == speedy, "%s: outcome is %s" % [label, "in time" if speedy else "too slow for the bonus"])
 	t.advance_dialog()
 	_tick(t, 1)
 	check(t.state == "results", "%s: results screen shows" % label)
@@ -597,9 +605,8 @@ func test_mechanics() -> void:
 		await get_tree().process_frame
 
 
-## Drop everything and stand still somewhere, with time to spare.
+## Drop everything and stand still somewhere.
 func _calm(d) -> void:
-	d.time_left = 100000.0
 	for m in d.monsters:
 		m.sleep = 100000.0
 
@@ -607,6 +614,68 @@ func _calm(d) -> void:
 func _steps(d, n: int, mop := false, press := false, hold := false) -> void:
 	for i in n:
 		d.step(DT, Vector2.ZERO, mop, press and i == 0, false, hold)
+
+
+## Finish a small dungeon after `seconds`, spotless or not. Returns the coin earned.
+func _paid_after(seconds: float, spotless: bool) -> int:
+	var d = await _make_dungeon("small", 21, [])
+	_calm(d)
+	d.elapsed = seconds
+	if spotless:
+		for f in d.features.duplicate():
+			if is_instance_valid(f) and f.counts():
+				d.features.erase(f)
+				d.fixtures.erase(f)
+				d.puddles.erase(f)
+				f.queue_free()
+		d._print_mess = 0.0
+	var before: int = Game.coin
+	d.finish()
+	var paid: int = Game.coin - before
+	d.queue_free()
+	await get_tree().process_frame
+	return paid
+
+
+func test_speed_bonus() -> void:
+	Game.new_game(42)
+	var d = await _make_dungeon("small", 21, [])
+	_calm(d)
+	d.elapsed = 5000.0
+	_steps(d, 5)
+	check(not d.ended and d.running, "a slow clean never times out")
+	check(d.speed_bonus() == 0, "the speed bonus is gone by then")
+	d.ask_to_leave()
+	check(not d.running and not d.ended and d._overlay != null, "Q pauses and asks before leaving")
+	d._start()
+	check(d.running and d._overlay == null, "...and you can keep cleaning")
+	d.ask_to_leave()
+	var before: int = Game.coin
+	var due: int = maxi(0, d.pay_so_far() - d.bribes)
+	d._close_overlay()
+	d.finish()
+	check(d.ended and Game.coin - before == due, "leaving early pays for what's clean (%d coin)" % due)
+	d.queue_free()
+	await get_tree().process_frame
+	# Small dungeon: 60 pay + 12 spotless + up to 45 for speed.
+	check(await _paid_after(0.0, true) == 117, "an instant spotless clean earns the full 45 coin speed bonus")
+	check(await _paid_after(100.0, true) == 92, "a spotless clean at 1:40 earns 20 of it")
+	check(await _paid_after(500.0, true) == 72, "a slow spotless clean still gets full pay")
+	check(await _paid_after(0.0, false) < 60, "leaving at once earns no bonus")
+	# The debt has no deadline.
+	Game.new_game(42)
+	Game.day = 200
+	var main = MainScene.instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	main.show_map()
+	check(main.current.get_script() == MapScript and Game.debt == Game.DEBT_TOTAL, "day 200 with the debt unpaid is not game over")
+	Game.debt = 0
+	main.show_map()
+	check(main.current.get_script() != MapScript, "paying off the debt still wins")
+	main.queue_free()
+	await get_tree().process_frame
+	Game.new_game(42)
 
 
 func test_new_features() -> void:
@@ -740,7 +809,6 @@ func test_new_features() -> void:
 func test_rat_herding() -> void:
 	for s in 8:
 		var d = await _make_dungeon("small", 40 + s, ["rats"])
-		d.time_left = 100000.0
 		for m in d.monsters.slice(1):
 			d.remove_feature(m)
 		var rat = d.monsters[0]
@@ -939,7 +1007,6 @@ func bot_clean(size: String, forced: Array, seed_value: int, custom := {}) -> vo
 		d._start()
 		check(not d.is_spotless(), "custom %s starts dirty" % str(custom.features))
 	var label = "%s %s" % [size, str(d.layout.basics.size()) + " basic + " + str(d.layout.features)]
-	d.time_left = 100000.0
 	var guard = 0
 	while not d.ended and guard < 6000:
 		guard += 1
@@ -1166,5 +1233,5 @@ func test_slime_trail() -> void:
 	d.queue_free()
 	await get_tree().process_frame
 	# Filth rate: about 10.7 seconds of scrubbing puddles to fill the mop.
-	check(Gen.SIZES.small.time == 180.0 and Gen.SIZES.medium.time == 300.0 and Gen.SIZES.large.time == 480.0, "time limits are 3, 5 and 8 minutes")
+	check(Gen.SIZES.small.bonus_time == 180.0 and Gen.SIZES.medium.bonus_time == 300.0 and Gen.SIZES.large.bonus_time == 480.0, "speed bonus runs out after 3, 5 and 8 minutes")
 	check(absf(DungeonScript.MOP_MAX / DungeonScript.FILTH_PER_SECOND - 10.7) < 0.1, "mop takes ~10.7s of scrubbing to fill")

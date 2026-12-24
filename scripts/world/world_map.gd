@@ -75,7 +75,7 @@ func select(key: String) -> void:
 
 
 func refresh() -> void:
-	_status.text = "Day %d (%s)   |   Coin %d   |   Owed to Grimbald %d by day %d   |   Suspicion %d" % [Game.day, Game.weekday(), Game.coin, Game.debt, Game.DEADLINE_DAY, int(Game.suspicion)]
+	_status.text = "Day %d (%s)   |   Coin %d   |   Owed to Grimbald %d   |   Suspicion %d" % [Game.day, Game.weekday(), Game.coin, Game.debt, int(Game.suspicion)]
 	UI.clear(_panel)
 	if selected == "workshop":
 		_workshop_panel()
@@ -113,7 +113,7 @@ func _dungeon_panel(dg: Dictionary) -> void:
 	_panel.add_child(UI.label("Evil Overlord: %s" % dg.overlord, 15, Color.WHITE, true))
 	_panel.add_child(UI.label("Size: %s (%d to %d rooms, %d to %d advanced features)" % [s.label, s.rooms[0], s.rooms[1], s.advanced[0], s.advanced[1]], 15, Color.WHITE, true))
 	_panel.add_child(UI.label("Cleaning reward: up to %d coin" % s.pay, 15, UI.GOLD))
-	_panel.add_child(UI.label("Time limit: %d seconds" % int(s.time), 15, UI.MUTED))
+	_panel.add_child(UI.label("No time limit. Speed bonus: up to %d coin" % int(s.bonus_time * Gen.SPEED_BONUS_PER_SECOND), 15, UI.GOLD, true))
 	_panel.add_child(UI.label("Mobs: %ss" % dg.mob, 15, UI.MUTED))
 	_panel.add_child(UI.label("Features are re-rolled every clean (testing mode).", 14, UI.MUTED, true))
 	if Game.is_dungeon_open(dg):
@@ -215,7 +215,7 @@ func _update_custom() -> void:
 	_custom_start.disabled = not messy
 	if messy:
 		var privates := Gen.private_rooms_for(picked).size()
-		_custom_summary.text = "Plus %d private rooms. Time limit: %d seconds." % [privates, int(Gen.custom_time(n, picked))]
+		_custom_summary.text = "Plus %d private rooms. No time limit." % privates
 	else:
 		_custom_summary.text = "Nothing to clean yet. Switch on something that makes a mess."
 

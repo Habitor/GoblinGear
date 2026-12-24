@@ -4,8 +4,9 @@ extends "res://scripts/dungeon/dungeon.gd"
 ## A hand-built dungeon. The player starts as a hedge knight: walks in, fights
 ## a skeleton, opens the treasure chest and is flattened by a boulder. A secret
 ## door opens, the goblin steps out, and Braggus the Gremlin King walks them
-## through disposing of the body, mopping and washing the mop. Then a 60 second
-## timer runs. Pay is 10 coin, plus 5 if the clean is finished in time.
+## through disposing of the body, mopping and washing the mop. Then the clock
+## starts. Pay is 10 coin, plus 5 for a spotless clean within 60 seconds; after
+## that the player can take as long as they like.
 ##
 ## Everything after the goblin appears reuses the normal dungeon runtime.
 
@@ -117,9 +118,8 @@ func _ready() -> void:
 		{"rect": HALL_TREASURE, "public": true},
 		{"rect": ALCOVE, "public": true},
 	]
-	layout = {"rooms": rooms, "corridors": corridors, "features": [], "disposal_type": "pit", "world_size": WORLD, "time": TIMER, "pay": BASE_PAY, "size": "small"}
-	time_limit = TIMER
-	time_left = TIMER
+	layout = {"rooms": rooms, "corridors": corridors, "features": [], "disposal_type": "pit", "world_size": WORLD, "bonus_time": TIMER, "pay": BASE_PAY, "size": "small"}
+	bonus_time = TIMER
 
 	player = GoblinScript.new()
 	player.position = GOBLIN_START
@@ -160,6 +160,7 @@ func _ready() -> void:
 	_camera.make_current()
 	_build_hud()
 	_layer.visible = false
+	_hud_leave.visible = false
 
 	_hint_layer = CanvasLayer.new()
 	add_child(_hint_layer)
@@ -179,6 +180,10 @@ func _process(delta: float) -> void:
 		_skip_frame = false
 		_update_camera(delta)
 		return
+	if _overlay != null and Input.is_action_just_pressed("scrub"):
+		_start()
+	elif state == "timed" and dialog == null and Input.is_action_just_pressed("leave"):
+		ask_to_leave()
 	var inp := {
 		"move": Input.get_vector("move_left", "move_right", "move_up", "move_down"),
 		"attack": Input.is_action_just_pressed("mop"),
@@ -191,6 +196,8 @@ func _process(delta: float) -> void:
 
 ## One step of the tutorial. Tests drive this directly.
 func tick(delta: float, inp: Dictionary) -> void:
+	if _overlay != null:
+		return
 	_timer += delta
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_shake = maxf(0.0, _shake - delta)
@@ -424,7 +431,7 @@ func _open_secret_door() -> void:
 
 func _goblin_step(delta: float, inp: Dictionary) -> void:
 	if state != "timed":
-		time_left = 99999.0
+		elapsed = 0.0
 	var filth_before := mop_filth
 	step(delta, inp.move, inp.mop_down, inp.attack, inp.interact_pressed, inp.interact_held)
 	if mop_filth > filth_before:
@@ -444,8 +451,24 @@ func _goblin_step(delta: float, inp: Dictionary) -> void:
 
 func _start_timer() -> void:
 	_set_state("timed")
-	time_left = TIMER
+	elapsed = 0.0
 	_hud_time.visible = true
+	_hud_leave.visible = true
+
+
+## Braggus pays a flat fee and a flat bonus.
+func pay_so_far() -> int:
+	return BASE_PAY
+
+
+func speed_bonus() -> int:
+	return SPEED_BONUS if elapsed < bonus_time else 0
+
+
+func _time_text() -> String:
+	if speed_bonus() > 0:
+		return "Speed bonus %d: %d seconds left" % [SPEED_BONUS, ceili(bonus_time - elapsed)]
+	return super._time_text()
 
 
 func finish() -> void:
@@ -453,14 +476,14 @@ func finish() -> void:
 		return
 	ended = true
 	running = false
-	success = is_spotless() and time_left > 0.0
+	success = is_spotless() and speed_bonus() > 0
 	_say([LINE_WIN if success else LINE_LOSE], _show_tutorial_results)
 
 
 func _show_tutorial_results() -> void:
 	_set_state("results")
 	var score := cleanliness()
-	var bonus := SPEED_BONUS if success else 0
+	var bonus := speed_bonus() if success else 0
 	var net := BASE_PAY + bonus
 	for it in collected:
 		Game.add_item(it)
@@ -470,10 +493,10 @@ func _show_tutorial_results() -> void:
 	_layer.add_child(holder)
 	var v := UI.modal(holder, 560)
 	v.add_child(UI.label("Contract complete: grade %s" % grade_for(score), 30, UI.GOLD))
-	v.add_child(UI.label("Cleanliness: %d%%" % int(score * 100), 20))
+	v.add_child(UI.label("Cleanliness: %d%%   Time: %s" % [int(score * 100), clock_text(elapsed)], 20))
 	var lo := leftovers()
 	v.add_child(UI.label("Jobs left in public rooms: %d   private rooms: %d" % [lo.public, lo.private], 16, UI.MUTED))
-	v.add_child(UI.label("Pay %d%s = %d coin" % [BASE_PAY, ("  + %d for finishing in time" % bonus) if bonus > 0 else "", net], 18, UI.GOLD, true))
+	v.add_child(UI.label("Pay %d%s = %d coin" % [BASE_PAY, ("  + %d speed bonus" % bonus) if bonus > 0 else "", net], 18, UI.GOLD, true))
 	v.add_child(UI.label("Broken gear collected: %d" % collected.size(), 18))
 	v.add_child(UI.button("Head to the World Map", func(): finished.emit({"net": net, "success": success}), 20))
 
