@@ -7,11 +7,15 @@ extends RefCounted
 ## always, Trap Room when a feature needs trap parts, Barracks when there
 ## are Mobs. Advanced features are re-rolled on every clean for now.
 
+## `bonus_time`: seconds until the speed bonus runs out (there's no time limit).
 const SIZES := {
-	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "time": 180.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
-	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "time": 300.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
-	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "time": 480.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
+	"small": {"label": "Small", "rooms": [5, 7], "advanced": [1, 2], "bonus_time": 180.0, "pay": 60, "grid": Vector2i(4, 3), "per_feature": 2},
+	"medium": {"label": "Medium", "rooms": [8, 12], "advanced": [2, 3], "bonus_time": 300.0, "pay": 100, "grid": Vector2i(5, 4), "per_feature": 3},
+	"large": {"label": "Large", "rooms": [13, 16], "advanced": [3, 4], "bonus_time": 480.0, "pay": 150, "grid": Vector2i(6, 4), "per_feature": 4},
 }
+
+## Coin per second left on the bonus clock when the dungeon is spotless.
+const SPEED_BONUS_PER_SECOND := 0.25
 
 ## Found in every dungeon (a custom dungeon can switch them off).
 const BASIC_FEATURES := {
@@ -51,7 +55,6 @@ const NO_MESS_ALONE := ["broken_gear", "reanimator", "gluttony_demon"]
 const CUSTOM_MIN_PUBLIC := 2
 const CUSTOM_MAX_PUBLIC := 14
 ## Extra seconds for each advanced feature beyond what the size normally has.
-const CUSTOM_EXTRA_TIME := 30.0
 
 const TRAP_ROOM_FEATURES := ["tripwires", "runes", "sleep_darts"]
 
@@ -104,7 +107,7 @@ static func private_rooms_for(features: Array) -> Array:
 
 
 ## Returns {size, rooms, corridors, edges, features, basics, disposal_type,
-## world_size, entrance, time, pay}. Pass `forced_features` to skip the roll
+## world_size, entrance, bonus_time, pay}. Pass `forced_features` to skip the roll
 ## (tests).
 static func generate(size_id: String, rng: RandomNumberGenerator, forced_features: Array = []) -> Dictionary:
 	var s: Dictionary = SIZES[size_id]
@@ -122,21 +125,14 @@ static func generate_custom(public_rooms: int, enabled: Array, rng: RandomNumber
 	var features: Array = FEATURES.keys().filter(func(f): return enabled.has(f))
 	var basics: Array = BASIC_FEATURES.keys().filter(func(f): return enabled.has(f))
 	var out := _build(size_id, rng, features, basics, public_rooms + private_rooms_for(features).size())
-	out.time = custom_time(public_rooms, enabled)
 	return out
 
 
-## Which size's time limit and feature counts a custom dungeon borrows.
+## Which size's feature counts a custom dungeon borrows.
 static func size_for_public_rooms(n: int) -> String:
 	if n <= 4:
 		return "small"
 	return "medium" if n <= 9 else "large"
-
-
-static func custom_time(public_rooms: int, enabled: Array) -> float:
-	var s: Dictionary = SIZES[size_for_public_rooms(public_rooms)]
-	var n := FEATURES.keys().filter(func(f): return enabled.has(f)).size()
-	return s.time + maxi(0, n - s.advanced[1]) * CUSTOM_EXTRA_TIME
 
 
 static func _build(size_id: String, rng: RandomNumberGenerator, features: Array, basics: Array, n_rooms: int) -> Dictionary:
@@ -240,7 +236,7 @@ static func _build(size_id: String, rng: RandomNumberGenerator, features: Array,
 		"disposal_type": disposal_type,
 		"world_size": world,
 		"entrance": 0,
-		"time": s.time,
+		"bonus_time": s.bonus_time,
 		"pay": s.pay,
 	}
 

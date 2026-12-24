@@ -15,7 +15,7 @@ All art is placeholder shapes drawn in code, so there are no assets to import.
 
 A new game opens with the story card: you name your "character" (a humble hedge knight), then play them through a small dungeon. Walk in (WASD), beat the skeleton (three clicks; it swings back but can't hurt you), then hold E on the treasure chest. Click. Rumble. Boulder. Splat.
 
-A secret door opens, the goblin steps out, and Braggus the Gremlin King talks you through the job: drag the knight's body to the Bottomless Pit (a dotted line shows the way), then mop up. Once you've mopped some blood and washed the mop in the Maintenance Room bucket, Braggus starts a 60 second timer. Pay is 10 coin, plus 5 if the dungeon is spotless before the timer runs out. Then it's on to the World Map. The knight's gear goes into your inventory.
+A secret door opens, the goblin steps out, and Braggus the Gremlin King talks you through the job: drag the knight's body to the Bottomless Pit (a dotted line shows the way), then mop up. Once you've mopped some blood and washed the mop in the Maintenance Room bucket, Braggus starts the clock. Pay is 10 coin, plus 5 if the dungeon is spotless within 60 seconds; after that you can take as long as you like. Then it's on to the World Map. The knight's gear goes into your inventory.
 
 The title screen has a **Skip tutorial** button for testing; it goes straight to the World Map.
 
@@ -23,7 +23,7 @@ Sounds (rumble, click, splat, clang) are placeholders synthesised in code (`scri
 
 ## How a run works
 
-The **World Map** is the hub. You owe **Overlord Grimbald the Moderately Terrible 600 coin by day 14**.
+The **World Map** is the hub. You owe **Overlord Grimbald the Moderately Terrible 600 coin**. There's no deadline.
 
 - **Dungeons** (one Small, one Medium, one Large): take a cleaning job. It uses the day, and afterwards you go straight to the Workshop. A cleaned dungeon reopens the day after.
 - **Puddleby Market**: work your stall. It uses the day.
@@ -35,13 +35,15 @@ The **World Map** is the hub. You owe **Overlord Grimbald the Moderately Terribl
 
 Every clean builds a new random dungeon for that size, and rolls its advanced features fresh (testing mode; later dungeons will have fixed features).
 
-| Size | Rooms | Advanced features | Time | Reward |
+| Size | Rooms | Advanced features | Reward | Speed bonus |
 | --- | --- | --- | --- | --- |
-| Small | 5 to 7 | 1 to 2 | 3 min | up to 60 |
-| Medium | 8 to 12 | 2 to 3 | 5 min | up to 100 |
-| Large | 13 to 16 | 3 to 4 | 8 min | up to 150 |
+| Small | 5 to 7 | 1 to 2 | up to 60 | up to 45, gone after 3 min |
+| Medium | 8 to 12 | 2 to 3 | up to 100 | up to 75, gone after 5 min |
+| Large | 13 to 16 | 3 to 4 | up to 150 | up to 120, gone after 8 min |
 
-Every advanced feature is equally likely to be picked. Every public room can be reached through other public rooms. Mess in **public** rooms counts 3x; **private** rooms 1x. A spotless clean earns a bonus.
+Every advanced feature is equally likely to be picked. Every public room can be reached through other public rooms. Mess in **public** rooms counts 3x; **private** rooms 1x.
+
+There's no time limit. The job ends when the dungeon is spotless, or when you press Q and choose to leave with what's done. A spotless clean earns 20% extra, plus the speed bonus: 1 coin for every 4 seconds left on the bonus clock. Leaving early pays for what's clean, with no bonus.
 
 **Private rooms:** every dungeon has a Maintenance Room (water bucket, lit torch, treasure sack, rat cages) and exactly one Disposal Room (Bottomless Pit unless the Reanimator or Gluttony Demon rolled). A Trap Room (wire, chalk, darts) appears when Tripwires, Runes or Sleep Darts are present, and Barracks when there are Mobs.
 
@@ -70,11 +72,11 @@ Every advanced feature is equally likely to be picked. Every public room can be 
 
 Monsters wander, track footprints through puddles and set off traps. Undead from the Reanimator roam the whole dungeon and don't count as mess themselves.
 
-**Controls:** WASD move, click to swing the mop, hold click (or Space) to scrub, E to interact. Hold E on pit cranks, runes and dart launchers.
+**Controls:** WASD move, click to swing the mop, hold click (or Space) to scrub, E to interact, Q to leave. Hold E on pit cranks, runes and dart launchers.
 
 ### Custom Dungeon
 
-Pick it on the World Map, set the number of public rooms (2 to 14) with the slider, and tick any mix of basic and advanced features. Private rooms are added to fit. It's practice: it doesn't use a day, pays nothing and keeps no gear, and your settings stay for the next try. The time limit follows the size (up to 4 public rooms is small, up to 9 medium), plus 30 seconds for each advanced feature beyond what that size normally has.
+Pick it on the World Map, set the number of public rooms (2 to 14) with the slider, and tick any mix of basic and advanced features. Private rooms are added to fit. It's practice: it doesn't use a day, pays nothing and keeps no gear, and your settings stay for the next try. There's no time limit.
 
 Overlords only name the dungeons and their Mobs for now.
 
@@ -107,7 +109,7 @@ godot --headless --path . --import
 godot --headless --path . res://tests/smoke_test.tscn
 ```
 
-The smoke test checks 450 generated layouts against the size, feature and private-room rules, checks every room is reachable, exercises each trap and feature, and runs a bot that cleans dungeons of every size to spotless with every feature turned on, plus a custom dungeon for each feature on its own. It also plays the tutorial twice (finishing in time and running out of time) and runs the World Map flow, Workshop and Market. It prints `RESULT: PASS` and exits with code 0.
+The smoke test checks 450 generated layouts against the size, feature and private-room rules, checks every room is reachable, exercises each trap and feature, and runs a bot that cleans dungeons of every size to spotless with every feature turned on, plus a custom dungeon for each feature on its own. It also plays the tutorial twice (with and without the speed bonus) and runs the World Map flow, Workshop and Market. It prints `RESULT: PASS` and exits with code 0.
 
 ## Screenshots
 

@@ -6,9 +6,13 @@ extends Node2D
 ## which is practice: no pay and no gear to keep. Mess left in public rooms costs three times as
 ## much as mess in private rooms.
 ##
+## There's no time limit. The job ends when the dungeon is spotless, or when
+## the player presses Q to leave with what's done. A spotless clean earns a
+## speed bonus that shrinks as the clock runs.
+##
 ## Controls: WASD move, click to swing the mop (bonk), hold the left mouse
 ## button (or Space) to scrub, E to interact (hold E on cranks, runes and
-## launchers). The water bucket is carryable; scrub it to wash the mop.
+## launchers), Q to leave. The water bucket is carryable; scrub it to wash the mop.
 
 signal finished(result: Dictionary)
 
@@ -89,8 +93,8 @@ var carry = null          # a corpse or armor piece being dragged
 var mop_filth := 0.0
 var stun := 0.0
 var stun_kind := ""
-var time_left := 120.0
-var time_limit := 120.0
+var elapsed := 0.0       # seconds spent cleaning
+var bonus_time := 120.0  # the speed bonus runs out after this many seconds
 var running := false
 var ended := false
 var bribes := 0
@@ -111,6 +115,7 @@ var _cheer_ttl := 0.0
 var _camera: Camera2D
 var _layer: CanvasLayer
 var _hud_time: Label
+var _hud_leave: Label
 var _hud_clean: Label
 var _hud_tool: Label
 var _hud_hint: Label
@@ -137,8 +142,7 @@ func setup(p_info: Dictionary, seed_value: int = -1, forced_features: Array = []
 		layout = Gen.generate(info.size, rng, forced_features)
 	rooms = layout.rooms
 	corridors = layout.corridors
-	time_limit = layout.time
-	time_left = time_limit
+	bonus_time = layout.bonus_time
 
 
 func is_custom() -> bool:
@@ -637,6 +641,9 @@ func _process(delta: float) -> void:
 		if not ended and _overlay != null and Input.is_action_just_pressed("scrub"):
 			_start()
 		return
+	if Input.is_action_just_pressed("leave"):
+		ask_to_leave()
+		return
 	var input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var mop_down := Input.is_action_pressed("mop") or Input.is_action_pressed("scrub")
 	step(delta, input, mop_down, Input.is_action_just_pressed("mop"), Input.is_action_just_pressed("interact"), Input.is_action_pressed("interact"))
@@ -644,7 +651,7 @@ func _process(delta: float) -> void:
 
 ## One simulation step, separated from input so tests can drive it.
 func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, interact_pressed: bool, interact_held: bool) -> void:
-	time_left -= delta
+	elapsed += delta
 	stun = maxf(0.0, stun - delta)
 	swing = maxf(0.0, swing - delta)
 	_filth_warned = maxf(0.0, _filth_warned - delta)
@@ -691,7 +698,7 @@ func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, int
 	player.has_bucket = tool.get("type", "") == "bucket"
 	player.swing = swing
 	_update_hud()
-	if time_left <= 0.0 or is_spotless():
+	if is_spotless():
 		finish()
 
 
@@ -1037,18 +1044,58 @@ static func grade_for(score: float) -> String:
 	return "D"
 
 
+## Coin for how clean the dungeon is right now, before bonuses and bribes.
+func pay_so_far() -> int:
+	return int(round(layout.pay * cleanliness()))
+
+
+## Coin for getting the dungeon spotless right now. Shrinks to 0 at bonus_time.
+func speed_bonus() -> int:
+	return int(maxf(0.0, bonus_time - elapsed) * Gen.SPEED_BONUS_PER_SECOND)
+
+
+static func clock_text(seconds: float) -> String:
+	return "%d:%02d" % [int(seconds) / 60, int(seconds) % 60]
+
+
+## Pause and check that the player really wants to stop here.
+func ask_to_leave() -> void:
+	if ended or _overlay != null:
+		return
+	running = false
+	_overlay = Control.new()
+	_overlay.size = Vector2(1280, 720)
+	_layer.add_child(_overlay)
+	var v := UI.modal(_overlay, 560)
+	v.add_child(UI.label("Leave the job unfinished?", 30, UI.GOLD))
+	v.add_child(UI.label("The dungeon is %d%% clean." % int(cleanliness() * 100), 20))
+	if is_custom():
+		v.add_child(UI.label("Practice run: no pay either way.", 16, UI.MUTED, true))
+	else:
+		v.add_child(UI.label("You'd be paid %d coin, with no bonus. There's no time limit, so you can stay until it's spotless." % maxi(0, pay_so_far() - bribes), 16, UI.MUTED, true))
+	v.add_child(UI.button("Keep cleaning (Space)", _start, 20))
+	v.add_child(UI.button("Leave now", func():
+		_close_overlay()
+		finish(), 20))
+
+
+func _close_overlay() -> void:
+	if _overlay != null:
+		_overlay.queue_free()
+		_overlay = null
+
+
 func finish() -> void:
 	if ended:
 		return
 	ended = true
 	running = false
 	var score := cleanliness()
-	var base: int = layout.pay
-	var pay := int(round(base * score))
-	var bonus := 0
-	if score >= 0.999:
-		bonus = int(base * 0.2) + int(maxf(0.0, time_left) * 0.25)
-	var net := maxi(0, pay + bonus - bribes)
+	var pay := pay_so_far()
+	var spotless := is_spotless()
+	var bonus := int(layout.pay * 0.2) if spotless else 0
+	var speed := speed_bonus() if spotless else 0
+	var net := maxi(0, pay + bonus + speed - bribes)
 	if not is_custom():
 		for it in collected:
 			Game.add_item(it)
@@ -1059,12 +1106,13 @@ func finish() -> void:
 		"grade": grade_for(score),
 		"pay": pay,
 		"bonus": bonus,
+		"speed_bonus": speed,
 		"bribes": bribes,
 		"net": net,
 		"public_left": lo.public,
 		"private_left": lo.private,
 		"collected": collected.duplicate(),
-		"time_left": maxf(0.0, time_left),
+		"time": elapsed,
 	}
 	_show_results(result)
 
@@ -1148,6 +1196,11 @@ func _build_hud() -> void:
 	_filth_bar.add_theme_stylebox_override("background", UI.style(Color(0.85, 0.85, 0.8), 3, 0))
 	bar.add_child(_filth_bar)
 	bar.add_child(_hud_tool)
+	_hud_leave = UI.label("Q: leave job", 16, UI.MUTED)
+	_hud_leave.position = Vector2(1050, 214)  # under the minimap
+	_hud_leave.add_theme_color_override("font_outline_color", Color.BLACK)
+	_hud_leave.add_theme_constant_override("outline_size", 6)
+	_layer.add_child(_hud_leave)
 
 	var bottom := ColorRect.new()
 	bottom.color = Color(0, 0, 0, 0.55)
@@ -1213,7 +1266,7 @@ func _draw_minimap() -> void:
 func _update_hud() -> void:
 	if _hud_time == null:
 		return
-	_hud_time.text = "Time %d" % ceili(maxf(0.0, time_left))
+	_hud_time.text = _time_text()
 	_hud_clean.text = "Clean %d%%" % int(cleanliness() * 100)
 	_filth_bar.value = mop_filth
 	var t := ""
@@ -1229,6 +1282,13 @@ func _update_hud() -> void:
 			t = "Caged Rat"
 	_hud_tool.text = ("Holding: " + t) if t != "" else ""
 	_hud_hint.text = _hint_text()
+
+
+func _time_text() -> String:
+	var text := "Time %s" % clock_text(elapsed)
+	if not is_custom() and speed_bonus() > 0:
+		text += "  (speed bonus %d)" % speed_bonus()
+	return text
 
 
 func _hint_text() -> String:
@@ -1274,9 +1334,11 @@ func _show_intro() -> void:
 	_layer.add_child(_overlay)
 	var v := UI.modal(_overlay, 760)
 	v.add_child(UI.label(info.name, 30, UI.GOLD))
-	v.add_child(UI.label("Overlord: %s   |   %s dungeon, %d rooms   |   %d seconds" % [info.overlord, Gen.SIZES[info.size].label, rooms.size(), int(time_limit)], 16, UI.MUTED))
+	v.add_child(UI.label("Overlord: %s   |   %s dungeon, %d rooms   |   No time limit" % [info.overlord, Gen.SIZES[info.size].label, rooms.size()], 16, UI.MUTED))
 	if is_custom():
 		v.add_child(UI.label("Custom dungeon: just for practice. No pay, no gear to keep, and it doesn't use up the day.", 16, UI.GOLD, true))
+	else:
+		v.add_child(UI.label("Speed bonus: up to %d coin for a spotless clean. It shrinks to nothing over %s." % [speed_bonus(), clock_text(bonus_time)], 16, UI.GOLD, true))
 	var basics: Array = layout.basics.map(func(f): return Gen.BASIC_FEATURES[f].name.to_lower())
 	v.add_child(UI.label("Basic: %s. PUBLIC rooms count 3x." % (", ".join(basics) if not basics.is_empty() else "none"), 16, Color.WHITE, true))
 	v.add_child(UI.label("Advanced features in this clean:", 18, UI.ACCENT))
@@ -1292,7 +1354,7 @@ func _show_intro() -> void:
 			v.add_child(UI.label("%s%s: %s" % [fi.name, tag, fi.desc], 15, Color.WHITE, true))
 	for r in recognitions:
 		v.add_child(UI.label(r, 15, Color(1, 0.7, 0.5), true))
-	v.add_child(UI.label("WASD move | click to swing the mop | hold click (or Space) to scrub | E interact, hold E on cranks, runes and launchers. Carry the water bucket around and scrub it to wash the mop", 14, UI.MUTED, true))
+	v.add_child(UI.label("WASD move | click to swing the mop | hold click (or Space) to scrub | E interact, hold E on cranks, runes and launchers. Carry the water bucket around and scrub it to wash the mop. Q leaves the job early", 14, UI.MUTED, true))
 	v.add_child(UI.button("Start cleaning (Space)", _start, 20))
 
 
@@ -1300,9 +1362,7 @@ func _start() -> void:
 	if running or ended:
 		return
 	running = true
-	if _overlay != null:
-		_overlay.queue_free()
-		_overlay = null
+	_close_overlay()
 
 
 func _show_results(result: Dictionary) -> void:
@@ -1311,12 +1371,12 @@ func _show_results(result: Dictionary) -> void:
 	_layer.add_child(holder)
 	var v := UI.modal(holder, 560)
 	v.add_child(UI.label("Contract complete: grade %s" % result.grade, 30, UI.GOLD))
-	v.add_child(UI.label("Cleanliness: %d%%" % int(result.score * 100), 20))
+	v.add_child(UI.label("Cleanliness: %d%%   Time: %s" % [int(result.score * 100), clock_text(result.time)], 20))
 	v.add_child(UI.label("Jobs left in public rooms: %d   private rooms: %d" % [result.public_left, result.private_left], 16, UI.MUTED))
 	if is_custom():
 		v.add_child(UI.label("Practice run: no pay and no gear, but the overlords are watching. Probably.", 16, UI.GOLD, true))
 		v.add_child(UI.button("Back to the World Map", func(): finished.emit(result), 20))
 		return
-	v.add_child(UI.label("Pay %d%s%s = %d coin" % [result.pay, ("  + %d spotless bonus" % result.bonus) if result.bonus > 0 else "", ("  - %d bribes" % result.bribes) if result.bribes > 0 else "", result.net], 18, UI.GOLD, true))
+	v.add_child(UI.label("Pay %d%s%s%s = %d coin" % [result.pay, ("  + %d spotless bonus" % result.bonus) if result.bonus > 0 else "", ("  + %d speed bonus" % result.speed_bonus) if result.speed_bonus > 0 else "", ("  - %d bribes" % result.bribes) if result.bribes > 0 else "", result.net], 18, UI.GOLD, true))
 	v.add_child(UI.label("Broken gear collected: %d" % result.collected.size(), 18))
 	v.add_child(UI.button("Haul it back to the Workshop", func(): finished.emit(result), 20))

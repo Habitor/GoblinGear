@@ -106,9 +106,6 @@ func _check_game_over() -> bool:
 	if Game.is_victory():
 		show_end(true, "Debt paid!", "%s grudgingly tears up your contract. You are a free goblin, with a very particular set of cleaning skills." % Game.OVERLORD)
 		return true
-	if Game.is_deadline_missed():
-		show_end(false, "Out of time", "%s has run out of patience. You are now the dungeon's newest decorative doorstop." % Game.OVERLORD)
-		return true
 	return false
 
 

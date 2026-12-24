@@ -3,8 +3,8 @@ extends Node
 ##
 ## Time structure: the World Map is the hub. Cleaning a dungeon or working a
 ## market uses up the day; visiting the Workshop is free; the player can
-## also wait a day. The goblin owes Overlord Grimbald DEBT_TOTAL coin and has
-## until DEADLINE_DAY to pay it off. Suspicion rises when customers catch
+## also wait a day. The goblin owes Overlord Grimbald DEBT_TOTAL coin,
+## with no deadline to pay it off. Suspicion rises when customers catch
 ## sabotaged gear; at 100 the goblin is run out of town.
 
 signal coin_changed(value: int)
@@ -13,7 +13,6 @@ signal suspicion_changed(value: float)
 const ItemDB = preload("res://scripts/data/item_db.gd")
 
 const DEBT_TOTAL := 600
-const DEADLINE_DAY := 14
 const OVERLORD := "Overlord Grimbald the Moderately Terrible"
 const SUSPICION_LIMIT := 100.0
 const SUSPICION_DECAY := 10.0
@@ -279,10 +278,6 @@ func is_victory() -> bool:
 	return debt <= 0
 
 
-func is_deadline_missed() -> bool:
-	return debt > 0 and day > DEADLINE_DAY
-
-
 func customers_per_day() -> int:
 	return mini(4 + reputation / 2, 7)
 
@@ -302,6 +297,7 @@ func _setup_input() -> void:
 		InputMap.action_add_event("mop", mb)
 	_bind("interact", [KEY_E])
 	_bind("rotate", [KEY_R])
+	_bind("leave", [KEY_Q])
 
 
 func _bind(action: String, keys: Array) -> void:
