@@ -21,7 +21,7 @@ func can_interact() -> bool:
 
 
 func interact() -> void:
-	d.take_bucket(self)
+	d.hold_node("bucket", self)
 
 
 ## Called by the dungeon while the goblin scrubs next to the bucket.
