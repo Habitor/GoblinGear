@@ -54,6 +54,12 @@ func setup(p_kind: String, r: float, rng: RandomNumberGenerator) -> void:
 		_blob.append(Vector2(cos(a) * rr, sin(a) * rr * 0.75))
 
 
+func _ready() -> void:
+	# There can be thousands of these. Only mold moves; the rest redraw when
+	# they're scrubbed.
+	set_process(kind == "mold")
+
+
 func is_puddle() -> bool:
 	return PUDDLES.has(kind)
 

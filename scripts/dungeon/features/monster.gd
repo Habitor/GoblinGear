@@ -161,7 +161,7 @@ func _flee(delta: float) -> bool:
 		return false
 	if dart_timer <= 0.0:
 		dir = away.normalized()
-		for f in d.features:
+		for f in d.fixtures:
 			if f.get_script() == d.CageScript and f.is_open() and f.position.distance_to(position) < RAT_CAGE_PULL_RANGE:
 				dir = (dir + (f.position - position).normalized() * 0.7).normalized()
 				break

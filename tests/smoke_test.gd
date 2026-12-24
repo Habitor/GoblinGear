@@ -504,6 +504,24 @@ func test_mechanics() -> void:
 	d._interact()
 	check(d.tool.get("type") == "wire" and not bucket.carried, "another nearby interactable wins over setting the bucket down")
 
+	# No limit on footprints, however many there are already.
+	for i in 400:
+		d.spawn_puddle("footprint", blood.position + Vector2(300 + i, 0), 7)
+	var many: int = d.puddles.filter(func(p): return p.kind == "footprint").size()
+	blood.progress = 0.0
+	_walk(d, blood.position, blood.position + Vector2(4, 0))
+	for i in 6:
+		d.move_creature(d.player, Vector2(26, 0), 0.0)
+	check(d.puddles.filter(func(p): return p.kind == "footprint").size() > many, "footprints still appear with %d already down" % many)
+	var slow_sum := 0.0
+	for f in d.features:
+		if f.counts():
+			slow_sum += d._room_weight(f.anchor()) * f.mess_weight() * f.remaining()
+	check(absf(slow_sum - d.mess_left()) < 0.01, "running footprint score matches a full count")
+	for p in d.puddles.duplicate():
+		if p.kind == "footprint":
+			d.remove_feature(p)
+
 	# Corpse drag leaves blood
 	var corpse = _first(d, "corpse.gd", func(c): return not c.is_mob)
 	d.player.position = corpse.position

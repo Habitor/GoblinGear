@@ -48,7 +48,6 @@ const BRIBE_COST := 3
 const MOP_MAX := 100.0
 const FILTH_PER_SECOND := 28.0 / 3.0
 const SCRUB_DELAY := 0.15
-const MAX_FOOTPRINTS := 90
 const TRAIL_SPACING := 48.0
 ## A dragged body bleeds less the further it goes, like footprints fading:
 ## drops shrink from TRAIL_START_RADIUS to TRAIL_END_RADIUS over
@@ -69,8 +68,14 @@ var corridors: Array = []
 var rng := RandomNumberGenerator.new()
 
 var features: Array = []
+## Everything in `features` except footprints. There's no limit on footprints,
+## so anything that runs every frame loops over this instead.
+var fixtures: Array = []
 var traps: Array = []     # everything that reacts to creatures walking (pots too)
-var puddles: Array = []
+var puddles: Array = []  # everything moppable, footprints included
+var wet: Array = []      # just the slippery ones
+var _print_mess := 0.0   # running total of the mess left in footprints
+var _print_count := 0
 var monsters: Array = []
 var total_weight := 0.0
 
@@ -113,6 +118,8 @@ var _hud_toast: Label
 var _hud_cheer: Label
 var _filth_bar: ProgressBar
 var _minimap: Control
+var _minimap_prints: Control
+var _minimap_timer := 0.0
 var _overlay: Control
 
 
@@ -390,6 +397,7 @@ func _spawn(node: Node2D, pos: Vector2) -> Node2D:
 	node.z_index = 1  # above puddles (z 0), below monsters and the goblin
 	add_child(node)
 	features.append(node)
+	fixtures.append(node)
 	if node.get_script() in [TripwireScript, RuneScript, PitScript, DartScript, FlamethrowerScript]:
 		node.tag = "trap"
 		traps.append(node)
@@ -409,6 +417,13 @@ func _register(node: Node2D) -> void:
 	if node.counts():
 		node.set_meta("base_w", _room_weight(node.anchor()) * node.mess_weight())
 		total_weight += node.get_meta("base_w")
+		if _is_print(node):
+			_print_count += 1
+			_print_mess += node.get_meta("base_w") * node.remaining()
+
+
+func _is_print(f: Node2D) -> bool:
+	return f.feature_id == "footprint"
 
 
 func _spawn_supply(kind: String, pos: Vector2) -> void:
@@ -426,10 +441,6 @@ func _spawn_corpse(pos: Vector2, who: String, is_mob: bool) -> Node2D:
 
 
 func spawn_puddle(kind: String, pos: Vector2, radius: float) -> Node2D:
-	if kind == "footprint":
-		var count := puddles.filter(func(p): return p.kind == "footprint").size()
-		if count >= MAX_FOOTPRINTS:
-			return null
 	var p := PuddleScript.new()
 	p.setup(kind, radius, rng)
 	p.d = self
@@ -438,6 +449,10 @@ func spawn_puddle(kind: String, pos: Vector2, radius: float) -> Node2D:
 	add_child(p)
 	features.append(p)
 	puddles.append(p)
+	if kind != "footprint":
+		fixtures.append(p)
+	if p.is_puddle():
+		wet.append(p)
 	if _populated:
 		_register(p)
 	return p
@@ -451,7 +466,7 @@ func spawn_undead(pos: Vector2, who: String) -> void:
 
 ## Grow one new patch of mold next to an existing one.
 func _spread_mold() -> void:
-	var patches := puddles.filter(func(p): return p.kind == "mold")
+	var patches := wet.filter(func(p): return p.kind == "mold")
 	if patches.is_empty() or patches.size() >= MAX_MOLD:
 		return
 	for attempt in 8:
@@ -471,7 +486,7 @@ func _free_point(room: Dictionary, margin: float, spacing: float) -> Vector2:
 	for attempt in 30:
 		var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
 		var ok := not _reserved.any(func(q): return q.distance_to(p) < spacing)
-		for f in features:
+		for f in fixtures:
 			if f.get_script() == PuddleScript:
 				continue
 			if f.position.distance_to(p) < spacing or f.anchor().distance_to(p) < spacing:
@@ -536,7 +551,7 @@ func move_creature(c: Node2D, motion: Vector2, radius: float) -> bool:
 ## Upright furniture is solid. Walking into a piece pushes it along; if it
 ## won't budge the goblin slides around it. Returns where the goblin ends up.
 func _push_furniture(from: Vector2, target: Vector2, radius: float) -> Vector2:
-	for f in features:
+	for f in fixtures:
 		if f.get_script() != FurnitureScript or not f.upright:
 			continue
 		var gap: float = radius + f.RADIUS
@@ -552,7 +567,7 @@ func _push_furniture(from: Vector2, target: Vector2, radius: float) -> Vector2:
 
 ## A loose object rolled or slid to `p`: let pots and the like react.
 func object_moved(p: Vector2, radius: float) -> void:
-	for f in features.duplicate():
+	for f in fixtures.duplicate():
 		f.on_object_moved(p, radius)
 
 
@@ -596,15 +611,15 @@ func _after_move(c: Node2D, from: Vector2, to: Vector2) -> void:
 
 ## True if a new puddle of `radius` at `p` would overlap an existing one.
 func overlaps_puddle(p: Vector2, radius: float) -> bool:
-	for pd in puddles:
-		if pd.is_puddle() and pd.remaining() > 0.0 and pd.position.distance_to(p) < pd.radius + radius:
+	for pd in wet:
+		if pd.remaining() > 0.0 and pd.position.distance_to(p) < pd.radius + radius:
 			return true
 	return false
 
 
 func puddle_at(p: Vector2):
-	for pd in puddles:
-		if pd.is_puddle() and pd.covers(p):
+	for pd in wet:
+		if pd.covers(p):
 			return pd
 	return null
 
@@ -660,7 +675,7 @@ func step(delta: float, input: Vector2, mop_down: bool, swing_pressed: bool, int
 		hold_target = null
 		_cancel_golf()
 
-	for f in features.duplicate():
+	for f in fixtures.duplicate():
 		if is_instance_valid(f) and not f.is_queued_for_deletion():
 			f.tick(delta)
 	_mold_timer += delta
@@ -727,7 +742,11 @@ func _scrub(delta: float) -> bool:
 				_filth_warned = 3.0
 			continue
 		did = true
+		var before: float = pd.remaining()
 		pd.progress += delta * rate / pd.work
+		pd.queue_redraw()
+		if _is_print(pd):
+			_print_mess -= pd.get_meta("base_w") * (before - pd.remaining())
 		if pd.is_puddle():
 			mop_filth = minf(MOP_MAX, mop_filth + FILTH_PER_SECOND * delta)
 		if pd.remaining() <= 0.0:
@@ -736,7 +755,7 @@ func _scrub(delta: float) -> bool:
 
 
 func _ground_bucket():
-	for f in features:
+	for f in fixtures:
 		if is_instance_valid(f) and f.get_script() == BucketScript and not f.carried:
 			return f
 	return null
@@ -767,7 +786,7 @@ func _drop_held() -> void:
 # --- Head golf -----------------------------------------------------------------
 
 func _head_to_putt():
-	for f in features:
+	for f in fixtures:
 		if f.get_script() == GolfHeadScript and f.can_putt():
 			return f
 	return null
@@ -807,7 +826,7 @@ func _swing() -> void:
 
 
 func _near_features() -> Array:
-	var near := features.filter(func(f): return is_instance_valid(f) and f.in_reach(player.position))
+	var near := fixtures.filter(func(f): return is_instance_valid(f) and f.in_reach(player.position))
 	near.sort_custom(func(a, b): return a.anchor().distance_to(player.position) < b.anchor().distance_to(player.position))
 	return near
 
@@ -905,7 +924,9 @@ func carry_is_corpse_node(n) -> bool:
 func collect_gear(item: Dictionary) -> void:
 	collected.append(item)
 	toast("Found: %s" % item.name)
-	features.erase(_find_gear(item))
+	var gear = _find_gear(item)
+	features.erase(gear)
+	fixtures.erase(gear)
 
 
 func _find_gear(item: Dictionary):
@@ -954,8 +975,14 @@ func hit_creature(c: Node2D, kind: String, duration: float, origin = null) -> vo
 
 
 func remove_feature(f: Node2D) -> void:
+	if _is_print(f) and features.has(f):
+		_print_count -= 1
+		# Snap to zero on the last one so rounding can't leave a speck behind.
+		_print_mess = 0.0 if _print_count == 0 else _print_mess - f.get_meta("base_w") * f.remaining()
 	features.erase(f)
+	fixtures.erase(f)
 	puddles.erase(f)
+	wet.erase(f)
 	traps.erase(f)
 	monsters.erase(f)
 	if hold_target == f:
@@ -968,8 +995,8 @@ func remove_feature(f: Node2D) -> void:
 # --- Scoring -------------------------------------------------------------------
 
 func mess_left() -> float:
-	var left := 0.0
-	for f in features:
+	var left := _print_mess
+	for f in fixtures:
 		if is_instance_valid(f) and f.counts():
 			left += _room_weight(f.anchor()) * f.mess_weight() * f.remaining()
 	return left
@@ -1149,18 +1176,35 @@ func _build_hud() -> void:
 	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_minimap.draw.connect(_draw_minimap)
 	_layer.add_child(_minimap)
+	# Footprints get their own layer, refreshed twice a second.
+	_minimap_prints = Control.new()
+	_minimap_prints.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap_prints.draw.connect(_draw_minimap_prints)
+	_minimap.add_child(_minimap_prints)
 	_update_hud()
+
+
+func _minimap_scale() -> float:
+	var world: Vector2 = layout.world_size
+	return minf(_minimap.size.x / world.x, _minimap.size.y / world.y)
+
+
+func _draw_minimap_prints() -> void:
+	var s := _minimap_scale()
+	for p in puddles:
+		if _is_print(p):
+			_minimap_prints.draw_rect(Rect2(p.position * s - Vector2.ONE, Vector2(2, 2)), Color(1, 0.3, 0.3))
 
 
 func _draw_minimap() -> void:
 	var world: Vector2 = layout.world_size
-	var s := minf(_minimap.size.x / world.x, _minimap.size.y / world.y)
+	var s := _minimap_scale()
 	_minimap.draw_rect(Rect2(Vector2.ZERO, world * s), Color(0, 0, 0, 0.6))
 	for c in corridors:
 		_minimap.draw_rect(Rect2(c.rect.position * s, c.rect.size * s), _floor_color(c.public).lightened(0.2))
 	for r in rooms:
 		_minimap.draw_rect(Rect2(r.rect.position * s, r.rect.size * s), _floor_color(r.public).lightened(0.2))
-	for f in features:
+	for f in fixtures:
 		if is_instance_valid(f) and f.counts() and f.remaining() > 0.0:
 			_minimap.draw_circle(f.anchor() * s, 1.6, Color(1, 0.3, 0.3))
 	_minimap.draw_circle(player.position * s, 3.0, Color(0.5, 1, 0.3))
@@ -1210,6 +1254,10 @@ func _hint_text() -> String:
 
 
 func _tick_messages(delta: float) -> void:
+	_minimap_timer -= delta
+	if _minimap_prints != null and _minimap_timer <= 0.0:
+		_minimap_timer = 0.5
+		_minimap_prints.queue_redraw()
 	for m in _messages:
 		m.ttl -= delta
 	_messages = _messages.filter(func(m): return m.ttl > 0.0)
