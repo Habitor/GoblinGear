@@ -5,7 +5,7 @@ extends Node
 
 const DungeonScript = preload("res://scripts/dungeon/dungeon.gd")
 const MapScript = preload("res://scripts/world/world_map.gd")
-const TitleScript = preload("res://scripts/flow/title_screen.gd")
+const MenuScript = preload("res://scripts/flow/main_menu.gd")
 
 var dir := ""
 
@@ -16,7 +16,14 @@ func _ready() -> void:
 		dir = "user://shots"
 	DirAccess.make_dir_recursive_absolute(dir)
 	Game.new_game(5)
-	await _shot(TitleScript.new(), "0_title")
+	var menu := MenuScript.new()
+	add_child(menu)
+	await _frames(3)
+	await _save("0_main_menu")
+	menu.show_options(true)
+	await _frames(3)
+	await _save("0_options")
+	menu.queue_free()
 	var m := MapScript.new()
 	add_child(m)
 	await _frames(3)
